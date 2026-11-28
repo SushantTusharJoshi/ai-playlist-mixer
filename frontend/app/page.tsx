@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, saveHostKey } from '../lib/api';
+import { NoteMark } from './components/Icons';
 
 export default function Home() {
   const router = useRouter();
@@ -20,7 +21,7 @@ export default function Home() {
 
   return (
     <div className="landing">
-      <div style={{ fontSize: 52, marginBottom: 16 }}>🎵</div>
+      <NoteMark size={52} className="landing-mark" />
       <h1>AI Playlist Mixer</h1>
       <p className="sub">Everyone joins. AI blends your tastes. The group votes. No more music dictators.</p>
       <button className="btn btn-primary" onClick={create} disabled={creating} style={{ padding: '14px 36px', fontSize: 16, borderRadius: 24 }}>
@@ -33,7 +34,7 @@ export default function Home() {
           style={{ width: 160, textAlign: 'center', fontFamily: 'monospace', fontSize: 16, letterSpacing: 3 }} />
         <button className="btn btn-secondary" onClick={() => joinCode.length >= 4 && router.push(`/party/${joinCode}`)}>Join</button>
       </div>
-      <p style={{ marginTop: 10, fontSize: 12, color: 'var(--tx3)' }}>Enter a code to join as guest</p>
+      <p style={{ marginTop: 10, fontSize: 12, color: 'var(--tx2)' }}>Enter a code to join as guest</p>
     </div>
   );
 }

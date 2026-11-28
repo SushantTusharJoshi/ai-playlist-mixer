@@ -2,6 +2,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import Player from '@/app/components/Player';
+import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
 
 export default function PartyPage({ params }: { params: Promise<{ code: string }> }) {
@@ -214,7 +215,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
             return (
               <div key={item.track_id} className="track-row"
                 style={isPlaying ? { background: 'var(--acd)' } : isUserAdded ? { background: 'rgba(124,92,252,0.05)' } : {}}>
-                <span className="track-rank">{isPlaying ? '▶' : idx + 1}</span>
+                <span className="track-rank" style={isPlaying ? { color: 'var(--gn)' } : {}}>{isPlaying ? <PlayIcon size={12} /> : idx + 1}</span>
                 <div className="track-info">
                   <div className="track-name">{item.name}</div>
                   <div className="track-artist">{item.artist}</div>
