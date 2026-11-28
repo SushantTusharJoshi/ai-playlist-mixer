@@ -1,0 +1,2 @@
+# Load harness only (not installed in production or CI). Also needs backend/requirements.txt.
+psutil>=5.9

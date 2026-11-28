@@ -71,6 +71,30 @@ def test_crash_during_write_leaves_old_file_readable(tmp_path, monkeypatch):
     assert not any(p.name.endswith(".tmp") for p in tmp_path.iterdir())
 
 
+def test_load_removes_temp_files_left_by_a_killed_writer(tmp_path):
+    """Load test 2026-11-28: SIGKILL during a save left a 4 MB .rooms.json.*.tmp that nothing removed."""
+    path = tmp_path / "rooms.json"
+    store = RoomStore(path, idle_ttl_seconds=3600)
+    store.save({"OLD111": _room("OLD111")})
+    # What os.replace never got to swap in: a half-written temp file in the same directory.
+    orphan = tmp_path / ".rooms.json.k1ll3d.tmp"
+    orphan.write_text('{"version": 1, "parties": {"NEW2')
+    unrelated = tmp_path / "notes.tmp"
+    unrelated.write_text("not ours")
+
+    assert set(RoomStore(path, idle_ttl_seconds=3600).load()) == {"OLD111"}
+    assert not orphan.exists()
+    assert unrelated.exists()  # only the store's own temp files are removed
+
+
+def test_load_cleans_temp_files_even_before_the_first_save(tmp_path):
+    path = tmp_path / "rooms.json"
+    orphan = tmp_path / ".rooms.json.abc123.tmp"
+    orphan.write_text("{")
+    assert RoomStore(path, idle_ttl_seconds=3600).load() == {}
+    assert not orphan.exists()
+
+
 def test_tokens_are_not_written(tmp_path):
     path = tmp_path / "rooms.json"
     RoomStore(path, 3600).save({"ABC123": _room(spotify_token="ACCESS", spotify_refresh="REFRESH")})

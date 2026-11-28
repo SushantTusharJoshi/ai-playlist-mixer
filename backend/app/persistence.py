@@ -102,9 +102,20 @@ class RoomStore:
     # What it does: reads the saved file on startup and rebuilds the live parties.
     # Catch it: "How do you restore state after a restart, and what if the file is bad?"
     # Card: docs/cards/persistence-load.md
+    def _tmp_files(self) -> list[Path]:
+        """Temp files save() writes before the swap: .<name>.<random>.tmp next to the state file."""
+        return list(self.path.parent.glob(f".{self.path.name}.*.tmp"))
+
     def load(self, now: float | None = None) -> dict[str, PartySession]:
+        if not self.enabled:
+            return {}
+        # STEP: delete temp files a killed process left mid-write (the swap never ran, so they are not the state).
+        # Safe at startup: this is the only writer (single instance), and it has not saved yet.
+        for tmp in self._tmp_files():
+            with contextlib.suppress(OSError):
+                tmp.unlink()
         # DECISION: no file yet means a fresh start
-        if not self.enabled or not self.path.exists():
+        if not self.path.exists():
             return {}
         now = time.time() if now is None else now
         # STEP: parse the whole file

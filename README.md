@@ -124,6 +124,7 @@ One player, `frontend/app/components/Player.tsx`, runs on both pages. Card: [pla
 - Expiry. Parties with no poll and no change for `ROOM_IDLE_TTL_SECONDS` (default 6 hours) are dropped.
 - Single instance. State lives in one process and one file. Two workers or two replicas would each keep their own parties and overwrite each other's file, so run one replica with one worker (`Procfile` uses `-w 1`).
 - Why polling stays. The host and guest pages ask for the room every 3 seconds (the admin page every 5). With at most 7 guest devices per party (`MAX_DEVICES`) plus the host page, and one instance, that is about 2.7 requests per second per party, a vote reaches every device within 3 seconds, and nothing has to manage socket connections, reconnects or sticky routing. The player keeps its now-playing state unless `seq` or `updated_at` moved on, and an empty queue in a reply never wipes the one on screen, so a poll does not reload the YouTube player (`frontend/lib/player-state.test.ts` checks that an unchanged poll keeps the same object).
+- Capacity. One instance carries about 100 live parties (800 devices) on a fast core before the state writer saturates: every change rewrites the whole room file, and once saves queue up they take the threadpool that polls need. 75 parties is the last fully clean step; production was checked at 2 parties with 0 errors and a poll p95 of 114 ms. Method, results, recovery and tuning: [load and stress test](docs/load/load-stress-2026-11-28.md); harness in `backend/load/`.
 
 ---
 
