@@ -17,7 +17,7 @@ name: Drift
 on:
   # Schedules run from main only; GitHub can start a scheduled run late or skip one under load.
   schedule:
-    - cron: "0 7 * * *"
+    - cron: "13 7 * * *"
   workflow_dispatch:
 
 permissions:
