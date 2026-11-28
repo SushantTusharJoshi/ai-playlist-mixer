@@ -14,6 +14,7 @@ Treat the saved file as untrusted input: parse it, validate each record on its o
 
 ```mermaid
 flowchart TD
+    T["STEP: delete .rooms.json.*.tmp left by a killed save"] --> A
     A{"DECISION: file exists?"} -- no --> Z["fresh start"]
     A -- yes --> B["STEP: parse the whole file"]
     B --> C{"DECISION: unreadable?"}
@@ -27,12 +28,14 @@ flowchart TD
 ## Slips (what changed)
 
 - New in this build.
+- Load test 2026-11-28: a SIGKILL during a save left its half-written temp file (`.rooms.json.<random>.tmp`, 4 MB at 100 parties) next to the state file, and nothing ever removed it, so each crash mid-write leaked one on the volume. `load` now deletes the store's own temp files first. The state file itself was never damaged: the swap had not run. Test: `test_load_removes_temp_files_left_by_a_killed_writer`.
 
 ## Interviewer questions
 
 - "How did you test restart recovery?" One app instance builds a party, generates a queue, votes, adds a track and sets now playing; a brand-new Python process pointed at the same file returns the same queue (tracks, order, scores, votes), members and now playing.
 - "Do keys still work after a restart?" Yes: host and guest keys are saved, and a test votes with a restored guest key.
 - "Why rename a corrupt file instead of deleting it?" So the data can still be inspected or recovered by hand.
+- "Why is deleting temp files at startup safe?" One instance writes the file, and at startup it has not saved yet, so any temp file belongs to a writer that died before its swap. Only names matching the store's own `.<name>.*.tmp` pattern are touched.
 
 ## Twists
 
