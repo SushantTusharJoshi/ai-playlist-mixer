@@ -2,6 +2,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api, hostHeaders, loadHostKey } from '@/lib/api';
 import Player from '@/app/components/Player';
+import { PlayIcon } from '@/app/components/Icons';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
@@ -71,8 +72,8 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
       <div className="page-header">
         <h1>Host</h1><span className="code">{code}</span>
         <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          {isHost === false && <span style={{ fontSize: 12, color: 'var(--tx3)' }}>Host controls work only on the device that created this party</span>}
-          {!hasSpotify && isHost && <button onClick={connectSpotify} style={{ border: 'none', cursor: 'pointer',  display: 'inline-flex', alignItems: 'center', gap: 6, padding: '8px 18px', background: '#1DB954', color: '#fff', borderRadius: 20, fontSize: 13, fontWeight: 700, textDecoration: 'none' }}>Connect Spotify</button>}
+          {isHost === false && <span style={{ fontSize: 12, color: 'var(--tx2)' }}>Host controls work only on the device that created this party</span>}
+          {!hasSpotify && isHost && <button className="btn btn-spotify" onClick={connectSpotify}>Connect Spotify</button>}
           {hasSpotify && <span style={{ padding: '6px 12px', background: 'var(--gnd)', color: 'var(--gn)', borderRadius: 6, fontSize: 12, fontWeight: 600 }}>Spotify connected</span>}
           <button className="btn btn-sm btn-secondary" onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/party/${code}`); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? 'Copied!' : 'Share Link'}</button>
           <button className="btn btn-sm btn-primary" onClick={genQueue} disabled={generating || members.length === 0 || cooldown > 0}>{generating ? 'Generating...' : cooldown > 0 ? `Wait ${cooldown}s` : 'Generate Queue'}</button>
@@ -80,7 +81,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
       </div>
 
       <div className="card"><div className="card-title">Listeners ({members.length})</div>
-        {members.length === 0 ? <p style={{ color: 'var(--tx3)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
+        {members.length === 0 ? <p style={{ color: 'var(--tx2)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{members.map((m: any) => (<span key={m.id} className="user-chip active">{m.display_name}{m.genre && <span className="tag" style={{ marginLeft: 4 }}>{m.genre}</span>}</span>))}</div>}
       </div>
 
@@ -116,7 +117,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
           const isNext = nextTrack && nextTrack.track_id === item.track_id;
           return (
             <div key={item.track_id} className="track-row" style={isPlaying ? { background: 'var(--acd)' } : isUA ? { background: 'rgba(124,92,252,0.05)' } : {}}>
-              <span className="track-rank" style={isPlaying ? { color: 'var(--gn)' } : {}}>{isPlaying ? '▶' : idx + 1}</span>
+              <span className="track-rank" style={isPlaying ? { color: 'var(--gn)' } : {}}>{isPlaying ? <PlayIcon size={12} /> : idx + 1}</span>
               <div className="track-info">
                 <div className="track-name">{item.name}</div>
                 <div className="track-artist">{item.artist}</div>
@@ -130,7 +131,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
                   {item.uri && <span className="tag green" title={hasSpotify ? 'Plays on Spotify' : 'Plays through a YouTube match until Spotify is connected'}>Spotify</span>}
                 </div>
               </div>
-              {isHost && playAs && <button className="btn btn-sm btn-secondary" onClick={() => player.current?.play(item.track_id)} title={playAs === 'match' ? 'Find this track and play it' : 'Play now'} aria-label={`Play ${item.name}`} style={{ padding: '4px 10px', fontSize: 14 }}>▶</button>}
+              {isHost && playAs && <button className="btn btn-sm btn-secondary" onClick={() => player.current?.play(item.track_id)} title={playAs === 'match' ? 'Find this track and play it' : 'Play now'} aria-label={`Play ${item.name}`} style={{ padding: '4px 10px', fontSize: 14 }}><PlayIcon size={14} /></button>}
               <span className="track-score">{item.score?.toFixed(3)}</span>
               <div className="track-votes">
                 <button className="btn-vote up" onClick={() => vote(item.track_id, 1)}>▲</button>
