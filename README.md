@@ -2,7 +2,7 @@
 
 A fair party queue across Spotify and YouTube. One host opens a party, up to 7 guests join from their phones with a 6-character code, and everyone adds, votes and watches the same queue. The queue is ranked for the whole room, then reordered so one genre cannot take over, and an AI DJ writes a short summary of the room's taste.
 
-<!-- DMV Music Alliance: add the link to the public evidence of use here. -->
+Used by DMV Music Alliance since July 2026. Sonic Blue, their free platform for DMV artists, venues and fans, liked the shared fair-queue idea and built a similar music streaming feature into [sonic-blue.org](https://sonic-blue.org).
 
 **Backend:** [Railway](https://ai-playlist-mixer-production.up.railway.app) · **Security:** [SECURITY.md](SECURITY.md)
 
@@ -24,8 +24,8 @@ flowchart LR
         M[("PARTIES in memory")]
         F[("rooms.json<br/>ROOM_STATE_PATH")]
     end
-    H -- "poll every 3 s, X-Host-Key" --> P
-    G -- "poll every 3 s, X-User-Key" --> P
+    H -- "poll every 3 s; host actions send X-Host-Key" --> P
+    G -- "poll every 3 s; votes and adds send X-User-Key" --> P
     P --> R
     P --> L
     H --> S
@@ -123,7 +123,7 @@ One player, `frontend/app/components/Player.tsx`, runs on both pages. Card: [pla
 - Restart recovery. On startup the app loads that file, so a restart or redeploy keeps every live party with its queue intact. A test starts a brand-new Python process on a saved file and gets the same queue back. Spotify tokens are not saved: after a restart the host taps Connect Spotify again.
 - Expiry. Parties with no poll and no change for `ROOM_IDLE_TTL_SECONDS` (default 6 hours) are dropped.
 - Single instance. State lives in one process and one file. Two workers or two replicas would each keep their own parties and overwrite each other's file, so run one replica with one worker (`Procfile` uses `-w 1`).
-- Why polling stays. Each device asks for the room every 3 seconds. With at most 8 devices per party and one instance, that is about 2.7 requests per second per party, a vote reaches every device within 3 seconds, and nothing has to manage socket connections, reconnects or sticky routing. Polls only replace state that changed, so the YouTube player does not reload (checked: three polls, zero iframe reloads).
+- Why polling stays. The host and guest pages ask for the room every 3 seconds (the admin page every 5). With at most 7 guest devices per party (`MAX_DEVICES`) plus the host page, and one instance, that is about 2.7 requests per second per party, a vote reaches every device within 3 seconds, and nothing has to manage socket connections, reconnects or sticky routing. The player keeps its now-playing state unless `seq` or `updated_at` moved on, and an empty queue in a reply never wipes the one on screen, so a poll does not reload the YouTube player (`frontend/lib/player-state.test.ts` checks that an unchanged poll keeps the same object).
 
 ---
 
@@ -140,7 +140,7 @@ One player, `frontend/app/components/Player.tsx`, runs on both pages. Card: [pla
 
 - Nightly drift check. Providers can swap the model behind the same name, so `.github/workflows/drift.yml` replays the live Groq suite every night at 07:00 UTC (and on manual runs) against `backend/evals/kit/baseline.groq.json`, with the same model, call cap and $0.05 cost cap as the main-branch job. The job summary shows the pass rate, critical failures, the change versus the baseline and the estimated cost.
 - Alerts. A failed critical case, a quality drop beyond the suite tolerance (15 points of pass rate or mean judge score on the non-critical cases, so one of seven quality cases may miss) or a run stopped by a cap fails the job and opens one issue labelled `drift`, "LLM summary drift detected", or comments on it if it is already open. A clean run comments on that open issue but never closes it. A run that breaks before scoring (outage, bad key) fails without touching the issue. Without the `GROQ_API_KEY` secret the job skips with a notice.
-- Re-baselining. After an intended change, with `GROQ_API_KEY` set, run `llm-eval-kit backend/evals/kit/party_summary.groq.json --provider groq --model openai/gpt-oss-120b --no-cache --max-cost 0.05 --baseline backend/evals/kit/baseline.groq.json --update-baseline` and commit the file. The first baseline records the 7/7 run on `main` after PR #20, where every judge score was 1.00.
+- Re-baselining. After an intended change, with `GROQ_API_KEY` set, run `llm-eval-kit backend/evals/kit/party_summary.groq.json --provider groq --model openai/gpt-oss-120b --no-cache --max-cost 0.05 --baseline backend/evals/kit/baseline.groq.json --update-baseline` and commit the file. The committed baseline records an 11/11 run (4 critical security cases, 7 quality cases) from PR #23, where every judge score was 1.00.
 
 ---
 
@@ -196,7 +196,7 @@ Interview-critical functions carry a header (`What it does`, `Catch it`, `Card`)
 | Search fan-out | `backend/app/services/search.py` `search_all` | cache, then Spotify, then YouTube within a budget | [search-fanout](docs/cards/search-fanout.md) |
 | Party join and code | `backend/app/main.py` `join` | the code finds the room; a secret key acts in it | [party-join](docs/cards/party-join.md) |
 | OAuth callback | `backend/app/main.py` `spotify_callback` | single-use server state decides the party | [oauth-callback](docs/cards/oauth-callback.md) |
-| Polling sync | `frontend/app/party/[code]/page.tsx` `poll` | replace only what changed, every 3 s | [polling-sync](docs/cards/polling-sync.md) |
+| Polling sync | `frontend/app/party/[code]/page.tsx` `poll` | every 3 s; now playing merges by `seq`, an empty queue never wipes the screen | [polling-sync](docs/cards/polling-sync.md) |
 | Player | `frontend/app/components/Player.tsx`, `backend/app/main.py` `play_next` | one source of truth with a sequence number; skip once per seq | [player](docs/cards/player.md) |
 
 ---
