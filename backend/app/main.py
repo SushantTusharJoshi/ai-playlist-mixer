@@ -53,9 +53,9 @@ async def lifespan(_app: FastAPI):
     with STATE_LOCK:
         PARTIES.update(restored)
     if restored:
-        print(f"Restored {len(restored)} parties from {room_store.path}")
+        print(f"Restored {len(restored)} parties from {room_store.dir}")
     yield
-    await run_in_threadpool(room_store.save, PARTIES)
+    await run_in_threadpool(room_store.save_all, PARTIES)
 
 
 app = FastAPI(title="AI Playlist Mixer", version="1.0.0", lifespan=lifespan)
@@ -142,17 +142,20 @@ def list_genres():
 
 # ── Party ─────────────────────────────────────────
 @app.post("/party/create")
-@mutates(_store, PARTIES)
 def create_party(req: CreatePartyRequest):
-    room_store.expire_idle(PARTIES)
-    if len(PARTIES) >= settings.max_parties:
-        raise HTTPException(503, "Too many live parties, try again later")
-    code = _code()
-    while code in PARTIES:
+    with STATE_LOCK:
+        room_store.expire_idle(PARTIES)
+        if len(PARTIES) >= settings.max_parties:
+            raise HTTPException(503, "Too many live parties, try again later")
         code = _code()
-    PARTIES[code] = PartySession(code=code, host_id=req.host_id[:40], theme=req.theme[:80],
-                                 host_key=secrets.token_urlsafe(24))
-    return {**_public(PARTIES[code]), "host_key": PARTIES[code].host_key}
+        while code in PARTIES:
+            code = _code()
+        PARTIES[code] = PartySession(code=code, host_id=req.host_id[:40], theme=req.theme[:80],
+                                     host_key=secrets.token_urlsafe(24))
+        body = {**_public(PARTIES[code]), "host_key": PARTIES[code].host_key}
+    # Saved here, not by @mutates: the code is made inside, there is no path parameter to save by.
+    room_store.save(PARTIES, code)
+    return body
 
 @app.get("/party/{code}")
 def get_party(code: str):
@@ -241,17 +244,17 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
 
     if llm_agent:
         await _refresh_summary(p, members, queue, now_playing)
-    else:
-        gs = set()
-        for u in members: gs.update(u.top_genres)
-        p.ai_summary = f"Party of {len(members)} guests across {', '.join(sorted(gs)[:5])}. Queue balanced with ML fairness ranking."
 
     with STATE_LOCK:
+        if not llm_agent:
+            gs = set()
+            for u in members: gs.update(u.top_genres)
+            p.ai_summary = f"Party of {len(members)} guests across {', '.join(sorted(gs)[:5])}. Queue balanced with ML fairness ranking."
         p.last_active_at = time.time()
         body = {"queue":[_qi(q) for q in p.queue],"members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members],
                 "ai_summary":p.ai_summary,"cluster_info":p.cluster_info.model_dump() if p.cluster_info else None,
                 "similarity":user_similarity_matrix(p.members)}
-    await run_in_threadpool(room_store.save, PARTIES)
+    await run_in_threadpool(room_store.save, PARTIES, code)
     return body
 
 SUMMARY_COOLDOWN = 30  # seconds between LLM calls for one party
@@ -377,8 +380,9 @@ async def _choose(p: PartySession, candidates: list[QueueItem], has_spotify: boo
     return None
 
 async def _commit(p: PartySession, body: dict) -> dict:
-    p.last_active_at = time.time()
-    await run_in_threadpool(room_store.save, PARTIES)
+    """Save a player change. The caller stamps last_active_at in the same critical section as the
+    change, so an expiry between that section and this save cannot drop the party."""
+    await run_in_threadpool(room_store.save, PARTIES, p.code)
     return body
 
 @app.post("/party/{code}/play")
@@ -395,6 +399,7 @@ async def play_track(code: str, req: PlayRequest, x_host_key: str | None = Heade
         raise HTTPException(409, "No playable source for this track: connect Spotify, or add it from a YouTube result")
     with STATE_LOCK:
         playback.set_track(p, *choice, push_current=True)
+        p.last_active_at = time.time()
         body = _np_reply(p, True)
     return await _commit(p, body)
 
@@ -435,6 +440,7 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
             if wrapped:
                 p.history.clear()
             playback.set_track(p, *choice)
+        p.last_active_at = time.time()
         body = _np_reply(p, True)
     return await _commit(p, body)
 
@@ -459,6 +465,7 @@ async def play_prev(code: str, req: SkipRequest, x_host_key: str | None = Header
             playback.restart(p)  # nothing earlier: start this one again
         else:
             return _np_reply(p, False)
+        p.last_active_at = time.time()
         body = _np_reply(p, True)
     return await _commit(p, body)
 
@@ -554,10 +561,11 @@ async def spotify_callback(code: str | None = None, state: str = "", error: str 
         return RedirectResponse(f"{settings.frontend_url}/host/{party_code}?spotify=error")
     # STEP: swap the code for tokens and keep them in memory only
     token_data = await exchange_code_for_token(code)
-    if party_code in PARTIES:
-        PARTIES[party_code].spotify_token = token_data.get("access_token", "")
-        PARTIES[party_code].spotify_refresh = token_data.get("refresh_token", "")
-        PARTIES[party_code].spotify_expires_at = time.time() + int(token_data.get("expires_in", 3600))
+    with STATE_LOCK:
+        if party_code in PARTIES:
+            PARTIES[party_code].spotify_token = token_data.get("access_token", "")
+            PARTIES[party_code].spotify_refresh = token_data.get("refresh_token", "")
+            PARTIES[party_code].spotify_expires_at = time.time() + int(token_data.get("expires_in", 3600))
     # RETURN: back to the host page
     redirect_url = f"{settings.frontend_url}/host/{party_code}?spotify=connected"
     return RedirectResponse(redirect_url)
