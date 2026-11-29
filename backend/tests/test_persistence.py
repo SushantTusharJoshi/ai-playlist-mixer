@@ -311,6 +311,45 @@ def test_expiry_from_create_party_deletes_the_file(client: TestClient, room_file
     assert _saved_codes(room_file) == {new}
 
 
+class _ExpireAfterRelease:
+    """Stands in for main.STATE_LOCK. Once `when()` is true, it runs idle expiry right after the
+    endpoint lets go of the lock, the way a save on another thread can (it takes the lock next)."""
+
+    def __init__(self, lock, when):
+        self._lock, self._when, self._depth, self.fired = lock, when, 0, False
+
+    def __enter__(self):
+        self._lock.acquire()
+        self._depth += 1
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        self._lock.release()
+        if self._depth == 0 and not self.fired and self._when():
+            self.fired = True
+            main.room_store.expire_idle(PARTIES)
+
+
+def test_expiry_right_after_a_track_change_keeps_the_change(client: TestClient, room_file, monkeypatch):
+    """The activity stamp is written in the same critical section as the track change. If it is
+    written after the lock is released, an expiry in between drops the party and the host's change."""
+    code = client.post("/party/create", json={}).json()["code"]
+    headers = host_headers(code)
+    track_id = "yt-dQw4w9WgXcQ"
+    client.post(f"/party/{code}/add-track", headers=headers, json={"id": track_id, "name": "Video", "artist": "YT"})
+    p = PARTIES[code]
+    p.last_active_at = time.time() - main.settings.room_idle_ttl_seconds - 60  # idle until this request
+    lock = _ExpireAfterRelease(main.STATE_LOCK, lambda: p.now_playing.track_id == track_id)
+    monkeypatch.setattr(main, "STATE_LOCK", lock)
+
+    r = client.post(f"/party/{code}/play", headers=headers, json={"track_id": track_id})
+
+    assert r.status_code == 200
+    assert lock.fired
+    assert code in PARTIES
+    assert _saved_party(room_file, code)["now_playing"]["track_id"] == track_id
+
+
 def test_parties_that_expired_while_down_have_their_files_deleted_on_load(tmp_path):
     path = tmp_path / "rooms.json"
     now = time.time()
