@@ -30,7 +30,7 @@ flowchart TD
 
 ## Interviewer questions
 
-- "How guessable is a code?" 36^6, about 2.2 billion, drawn with `secrets.choice`. Guessing one live party at 1,000 requests a second takes weeks, and a guessed code only gives guest powers now.
+- "How guessable is a code?" 36^6, about 2.2 billion, drawn with `secrets.choice`. Guessing a given party at 1,000 requests a second takes about 12.6 days on average; with many live parties a hit on any one comes sooner (about 72 minutes at the 500-party cap). Either way a guessed code only gives guest powers now.
 - "What does the code alone allow?" Reading the room (poll, leaderboard) and joining. Host actions need the host key; votes and additions need a user key.
 - "Can a guest see others' keys?" No: poll and `GET /party/{code}` leave out every key and token.
 
