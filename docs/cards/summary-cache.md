@@ -47,4 +47,4 @@ flowchart TD
 
 - Semantic cache: embed the prompt and reuse a summary when the room is close enough.
 - Stream the summary to the page.
-- Run the eval suite in CI against a live model on a schedule.
+- Run the eval suite in CI against a live model on a schedule. Done since: `.github/workflows/drift.yml` replays the live Groq suite nightly against the committed baseline.
