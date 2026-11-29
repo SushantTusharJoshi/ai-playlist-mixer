@@ -22,7 +22,7 @@ flowchart LR
         S["Search fan-out<br/>cache + YouTube budget"]
         L["Summary<br/>cache, cooldown, providers"]
         M[("PARTIES in memory")]
-        F[("rooms.json<br/>ROOM_STATE_PATH")]
+        F[("rooms.d/CODE.json<br/>one file per party")]
     end
     H -- "poll every 3 s; host actions send X-Host-Key" --> P
     G -- "poll every 3 s; votes and adds send X-User-Key" --> P
@@ -31,8 +31,8 @@ flowchart LR
     H --> S
     G --> S
     P <--> M
-    M -- "atomic save after each change" --> F
-    F -- "load on startup" --> M
+    M -- "atomic save of the changed party only" --> F
+    F -- "load every party file on startup" --> M
     S --> SP["Spotify search<br/>app token"]
     S --> YT["YouTube Data API"]
     L --> LLM["Groq, then OpenAI, then Bedrock"]
@@ -121,11 +121,11 @@ One player, `frontend/app/components/Player.tsx`, runs on both pages. Card: [pla
 
 - Persistence. Room state (guests, queue, votes, keys, now playing) is saved after every change, one JSON file per party, in a folder named after `ROOM_STATE_PATH` without its extension plus `.d` (default `data/rooms.json`, so `data/rooms.d/<CODE>.json`). A change rewrites only its own party's file. Each write goes to a temp file in the same folder, is fsynced, and is swapped in with `os.replace`, so a crash mid-write leaves the previous file whole. One write per party runs at a time (a per-party lock), different parties save in parallel, and every state change runs under one lock.
 - Restart recovery. On startup the app reads every party file, so a restart or redeploy keeps every live party with its queue intact, and deletes temp files a killed write left behind. A test starts a brand-new Python process on saved state and gets the same queue back. Spotify tokens are not saved: after a restart the host taps Connect Spotify again.
-- Upgrade from the single file. Builds before the per-party layout kept every party in `ROOM_STATE_PATH` itself. On the first start the app splits that file into party files and then renames it to `rooms.json.bak` as a backup; it is not read again. If a party file cannot be written, the old file stays and the next start tries again.
-- Expiry. Parties with no poll and no change for `ROOM_IDLE_TTL_SECONDS` (default 6 hours) are dropped and their files deleted. A poll keeps a party alive in memory but is not saved on its own: after a crash (no shutdown save) a party that only polled since its last change is judged by the time of that change. A clean shutdown saves every party first.
+- Upgrade from the single file. Builds before the per-party layout kept every party in `ROOM_STATE_PATH` itself. On the first start the app splits that file into party files and then renames it to `rooms.json.bak` as a backup; it is not read again. If a party file cannot be written, the old file stays and the next start tries again. The split took 0.10 s for 100 parties (4.0 MB) and 0.37 s for 300 (12.1 MB) on the test laptop (`backend/load/migration.py`).
+- Expiry. Parties with no poll and no change for `ROOM_IDLE_TTL_SECONDS` (default 6 hours) are dropped and their files deleted. A poll keeps a party alive in memory but is not saved on its own: after a crash (no shutdown save) a party that only polled since its last change is judged by the time of that change. A clean shutdown saves every party first. A host's play, next or prev counts as activity once it is accepted (valid host key; for play the track is in the queue, for next and prev the request is not stale), before the source search, so an expiry while the search runs cannot drop the party; if the search then finds nothing to play (409 or 503) the stamp stays in memory like a poll's.
 - Single instance. State lives in one process and one folder. Two workers or two replicas would each keep their own parties and overwrite each other's files, so run one replica with one worker (`Procfile` uses `-w 1`).
 - Why polling stays. The host and guest pages ask for the room every 3 seconds (the admin page every 5). With at most 7 guest devices per party (`MAX_DEVICES`) plus the host page, and one instance, that is about 2.7 requests per second per party, a vote reaches every device within 3 seconds, and nothing has to manage socket connections, reconnects or sticky routing. The player keeps its now-playing state unless `seq` or `updated_at` moved on, and an empty queue in a reply never wipes the one on screen, so a poll does not reload the YouTube player (`frontend/lib/player-state.test.ts` checks that an unchanged poll keeps the same object).
-- Capacity. One instance stays healthy through 200 live parties (1,600 devices) on the test laptop and breaks between 200 and 300; what breaks there is not measured yet. With the single room file it broke between 75 and 90 parties: every change rewrote every party, and once saves queued up they took the threadpool that polls need. At 100 parties poll p95 is 20 ms and vote p95 30 ms, where the single-file build hit the 10 s client timeout; save p95 is 11 ms (was 4,177 ms). No recorded step lost an acknowledged vote or add, and a SIGKILL under 100-party load came back healthy in 1.99 s with all 100 parties. Production was checked at 2 parties with 0 errors and a poll p95 of 114 ms. Before and after: [per-party files](docs/load/load-per-party-files-2026-11-28.md); method, recovery and tuning: [load and stress test](docs/load/load-stress-2026-11-28.md); harness in `backend/load/`.
+- Capacity. One instance stays healthy through 200 live parties (1,600 devices) on the test laptop; the knee is near 300 (collapsed at 300 on a busy laptop, healthy at 300 and collapsed at 325 on a quieter one). What breaks there is the one event loop's throughput, about 850 to 900 requests/s, most of it spent encoding poll replies (`jsonable_encoder`, about 0.75 ms per poll); the state files stay fast (save p95 under 35 ms). The recommended next step is to encode each poll reply once and cheaply, and to cap `MAX_PARTIES` near 250 until that is measured. With the single room file it broke between 75 and 90 parties: every change rewrote every party, and once saves queued up they took the threadpool that polls need. At 100 parties poll p95 is 20 ms and vote p95 30 ms, where the single-file build hit the 10 s client timeout; save p95 is 11 ms (was 4,177 ms). No recorded step lost an acknowledged vote or add, and a SIGKILL under 100-party load came back healthy in 1.99 s with all 100 parties. Production was checked at 2 parties with 0 errors and a poll p95 of 114 ms. Before and after, the knee near 300 and the migration time: [per-party files](docs/load/load-per-party-files-2026-11-28.md); method, recovery and tuning: [load and stress test](docs/load/load-stress-2026-11-28.md); harness in `backend/load/`.
 
 ---
 
@@ -179,7 +179,7 @@ http://localhost:8000/auth/spotify/callback
 - The backend deploys itself. When CI passes on a push to main, the `Deploy` workflow (`.github/workflows/deploy.yml`) sends that exact commit to Railway and waits up to 10 minutes for `/health` to answer 200. If CI fails, nothing deploys. You can also start it by hand from the Actions tab. It needs the `RAILWAY_TOKEN` repo secret (a Railway project token); without it the workflow skips with a notice. Two deploys never run at the same time.
 - The frontend deploys itself the same way. When CI passes on a push to main, the `Deploy frontend` workflow (`.github/workflows/deploy-frontend.yml`) checks out that exact commit, installs a pinned Vercel CLI and, in `frontend/`, runs `vercel pull --yes --environment=production` (project settings and production environment variables such as `NEXT_PUBLIC_API_BASE`), `vercel build --prod` and `vercel deploy --prebuilt --prod`, then waits up to 10 minutes for https://ai-playlist-mixer.vercel.app to answer 200. The build runs on GitHub, so Vercel's GitHub app does not need access to the repo. You can also start it by hand from the Actions tab (main only). It needs the `VERCEL_TOKEN` repo secret (a Vercel access token for the team that owns the project) and the `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` repo variables: the `orgId` and `projectId` in `frontend/.vercel/project.json` after running `vercel link --project ai-playlist-mixer` in `frontend/`, or the Team ID and Project ID on the Settings > General pages of the Vercel dashboard. Without the token the workflow skips with a notice. Two frontend deploys never run at the same time.
 - Manual fallback, from a directory linked to the Railway project: `railway up backend --path-as-root --service ai-playlist-mixer --detach`.
-- Persistence: add a Railway volume to the backend service (for example mounted at `/data`) and set `ROOM_STATE_PATH=/data/rooms.json`. Without a volume the file sits on the container disk and is lost on redeploy. Keep one replica.
+- Persistence: add a Railway volume to the backend service (for example mounted at `/data`) and set `ROOM_STATE_PATH=/data/rooms.json`. The party files go in `/data/rooms.d/`. Without a volume they sit on the container disk and are lost on redeploy. Keep one replica.
 - Backend and frontend should deploy together when the API changes, as the host and guest keys did.
 
 ---
@@ -194,8 +194,8 @@ Interview-critical functions carry a header (`What it does`, `Catch it`, `Card`)
 | One vote per voter | `backend/app/agents/voting_agent.py` `vote` | store each voter's choice, not click counts | [vote](docs/cards/vote.md) |
 | Group ranking score | `backend/app/agents/ranking_agent.py` `rank` | average affinity + coverage + popularity + clamped votes | [ranking-score](docs/cards/ranking-score.md) |
 | Summary cache | `backend/app/main.py` `_refresh_summary` | key on a hash of the exact prompt, then cooldown | [summary-cache](docs/cards/summary-cache.md) |
-| Atomic save | `backend/app/persistence.py` `RoomStore.save` | temp file, fsync, `os.replace`, one writer | [persistence-save](docs/cards/persistence-save.md) |
-| Restore on startup | `backend/app/persistence.py` `RoomStore.load` | validate each party alone; set aside a bad file | [persistence-load](docs/cards/persistence-load.md) |
+| Atomic save | `backend/app/persistence.py` `RoomStore.save` | one file per party: temp file, fsync, `os.replace`, one writer per party | [persistence-save](docs/cards/persistence-save.md) |
+| Restore on startup | `backend/app/persistence.py` `RoomStore.load` | read each party file; set aside a bad one; split an old single file once | [persistence-load](docs/cards/persistence-load.md) |
 | Search fan-out | `backend/app/services/search.py` `search_all` | cache, then Spotify, then YouTube within a budget | [search-fanout](docs/cards/search-fanout.md) |
 | Party join and code | `backend/app/main.py` `join` | the code finds the room; a secret key acts in it | [party-join](docs/cards/party-join.md) |
 | OAuth callback | `backend/app/main.py` `spotify_callback` | single-use server state decides the party | [oauth-callback](docs/cards/oauth-callback.md) |
