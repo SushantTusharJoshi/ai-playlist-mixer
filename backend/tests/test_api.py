@@ -1,8 +1,13 @@
 """Smoke tests for API endpoints."""
 from __future__ import annotations
 
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
+from app import main
+from app.data import PARTIES
+from app.persistence import STATE_LOCK
 from tests.conftest import host_headers
 
 
@@ -51,6 +56,46 @@ def test_poll_party(client: TestClient, party_with_member: tuple[str, str]):
     assert body["code"] == code
     assert len(body["members"]) == 1
     assert isinstance(body["queue"], list)
+
+
+POLL_FIELDS = ["code", "members", "queue", "ai_summary", "cluster_info", "now_playing", "has_spotify",
+               "can_resolve", "prev_track_id", "up_next_track_id"]
+
+
+def test_poll_reply_is_the_same_bytes_as_fastapis_default_encoding(client: TestClient, party_code: str):
+    """The poll route renders its own JSONResponse to skip jsonable_encoder on the event loop.
+
+    The body must stay what FastAPI built when the route returned the dict: jsonable_encoder, then
+    JSONResponse. A busy room with every field filled: members, generated queue with votes, cluster
+    info, an AI summary, a track playing, history and non-ASCII text.
+    """
+    code = party_code
+    for name, genre in [("Zoë", "pop"), ("Kenji 健二", "rock"), ("Ana", "jazz")]:
+        assert client.post(f"/party/{code}/join", json={"display_name": name, "genre": genre}).status_code == 200
+    assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
+    queue = PARTIES[code].queue
+    client.post(f"/party/{code}/vote", json={"track_id": queue[3].track.id, "value": 1}, headers=host_headers(code))
+    client.post(f"/party/{code}/add-track", headers=host_headers(code),
+                json={"id": "yt-dQw4w9WgXcQ", "name": "Café \"live\"", "artist": "Bjørk"})
+    assert client.post(f"/party/{code}/play", json={"track_id": "yt-dQw4w9WgXcQ"},
+                       headers=host_headers(code)).status_code == 200
+    with STATE_LOCK:
+        PARTIES[code].ai_summary = "Two crews tonight: pop fans and rockers, ¡vamos!"
+        PARTIES[code].history.append(queue[0].track.id)
+
+    resp = client.get(f"/party/{code}/poll")
+
+    with STATE_LOCK:
+        default = JSONResponse(jsonable_encoder(main._poll_body(PARTIES[code])))
+    assert resp.status_code == 200
+    assert resp.content == default.body
+    assert resp.headers["content-type"] == default.headers["content-type"] == "application/json"
+    body = resp.json()
+    assert list(body) == POLL_FIELDS
+    assert body["code"] == code and len(body["members"]) == 3 and len(body["queue"]) == len(PARTIES[code].queue)
+    assert any(item["votes"] == 1 for item in body["queue"])
+    assert body["cluster_info"] is not None and body["ai_summary"].endswith("¡vamos!")
+    assert body["now_playing"]["track_id"] == "yt-dQw4w9WgXcQ" and body["prev_track_id"] == queue[0].track.id
 
 
 def test_vote(client: TestClient, party_with_member: tuple[str, str]):

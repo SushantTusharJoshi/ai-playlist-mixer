@@ -21,7 +21,10 @@ class Settings(BaseSettings):
     # Empty: try groq, then openai, then bedrock. Or name exactly one of them.
     llm_provider: str = ""
     youtube_api_key: str = ""
-    max_parties: int = 500
+    # About 80% of where one instance broke in the 2026-11-29 load run (healthy at 400, collapsed at 500 on
+    # an Apple M4 Pro laptop): party 401 gets a 503 instead of slowing every party. See
+    # docs/load/load-poll-encoding-2026-11-29.md. Set MAX_PARTIES lower if the host CPU is slower.
+    max_parties: int = 400
     max_queue: int = 200
     youtube_calls_per_minute: int = 30
     # Room state file. Production mounts a Railway volume and points this at it.
