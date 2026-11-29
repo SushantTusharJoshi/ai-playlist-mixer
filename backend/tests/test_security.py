@@ -175,7 +175,10 @@ def test_queue_is_capped(client: TestClient, party_code: str, monkeypatch):
 def test_party_count_is_capped(client: TestClient, monkeypatch):
     monkeypatch.setattr(main.settings, "max_parties", 1)
     assert client.post("/party/create", json={}).status_code == 200
-    assert client.post("/party/create", json={}).status_code == 503
+    full = client.post("/party/create", json={})
+    assert full.status_code == 503
+    assert full.json() == {"detail": "Too many live parties, try again later"}
+    assert len(PARTIES) == 1  # the refused party was not created
 
 
 # SEC-6: search fan-out is bounded

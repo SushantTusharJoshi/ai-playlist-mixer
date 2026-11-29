@@ -116,6 +116,8 @@ Note on the client: a first attempt with 8 client processes lost 10% of the part
 
 ### Recommendation (not implemented here)
 
+Update 2026-11-29: 1 and 2 are done, measured in [poll encoding](load-poll-encoding-2026-11-29.md). A poll now costs 0.26 ms instead of 1.0 ms, one instance stays healthy through 400 parties and collapsed at 500, and `MAX_PARTIES` is 400.
+
 1. Encode each poll reply once, cheaply. The poll body is already plain JSON types, so returning a `JSONResponse` of it skips `jsonable_encoder`: 0.11 ms instead of about 0.86 ms per poll in the measurement above. Going further, cache the encoded body per party until the party changes: 8 devices poll the same party, so most polls would reuse the bytes. Both are small changes in `poll`; re-run the ramp from 300 upward afterwards to find the new knee.
 2. Admission control at the measured capacity. `MAX_PARTIES` is 500; on this laptop one instance carries about 300, and Railway's CPU is likely slower. Until 1 lands and is measured there, a cap near 250 gives party 251 a clean 503 instead of slowing every party.
 3. Past one event loop, more workers or instances need state outside the process (the single-instance limit in the README); that is a larger change and only worth it after 1.

@@ -15,6 +15,7 @@ What it changes, and nothing else:
 - _refresh_summary is wrapped to log each decision (called, cached, cooldown, in_flight) per party,
   with the prompt key, so a call for an unchanged room (a cache bypass) shows up.
 - A sampler task records event loop lag and busy threadpool threads every 100 ms.
+- MAX_PARTIES is lifted, so a ramp can find the breaking point above the production cap.
 - GET /__load/stats returns all of it. ?drain=1 clears the timing samples (the counters stay).
 """
 from __future__ import annotations
@@ -36,6 +37,8 @@ from app.persistence import STATE_LOCK, RoomStore
 for _name in ("groq_api_key", "openai_api_key", "bedrock_model_id", "youtube_api_key",
               "spotify_client_id", "spotify_client_secret"):
     setattr(main.settings, _name, "")
+# A ramp measures past the production cap, so the cap must not refuse its parties.
+main.settings.max_parties = 1_000_000
 
 MOCK_LATENCY_S = float(os.environ.get("LOAD_MOCK_LLM_LATENCY_S", "0.4"))
 

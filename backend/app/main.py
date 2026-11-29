@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Header, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from app import playback
 from app.agents.fairness_agent import FairnessAgent, reorder_after_vote
@@ -161,13 +161,10 @@ def create_party(req: CreatePartyRequest):
 def get_party(code: str):
     return _public(_party(code))
 
-@app.get("/party/{code}/poll")
-def poll(code: str):
-    with STATE_LOCK:
-        p = _party(code)
-        p.last_active_at = time.time()  # polling devices keep the party alive; not saved on its own
-        resolvable = can_resolve(bool(p.spotify_token))
-        return {
+def _poll_body(p: PartySession) -> dict:
+    """The poll reply, built from plain JSON types only (str, int, float, bool, None, list, dict)."""
+    resolvable = can_resolve(bool(p.spotify_token))
+    return {
             "code":p.code,
             "members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members],
             "queue":[_qi(q) for q in p.queue],
@@ -180,6 +177,18 @@ def poll(code: str):
             "prev_track_id":p.history[-1] if p.history else None,
             "up_next_track_id":playback.peek_next(p, bool(p.spotify_token), resolvable),
         }
+
+@app.get("/party/{code}/poll")
+def poll(code: str):
+    with STATE_LOCK:
+        p = _party(code)
+        p.last_active_at = time.time()  # polling devices keep the party alive; not saved on its own
+        body = _poll_body(p)
+    # Every device polls every 3 s, so this is most of the traffic. Returning the dict would make FastAPI
+    # run jsonable_encoder on it on the event loop thread (0.73 ms of the 1.0 ms a poll cost at 300
+    # parties, docs/load/load-poll-encoding-2026-11-29.md). The body is plain JSON already, so render it
+    # here, in the threadpool: same bytes (test_poll_reply_is_the_same_bytes_as_fastapis_default_encoding).
+    return JSONResponse(body)
 
 MAX_DEVICES = 7
 

@@ -6,6 +6,7 @@ waits 30 s between presses). Generate is the only route that can call the model.
 """
 from __future__ import annotations
 
+import json
 import random
 import time
 
@@ -58,8 +59,8 @@ def _run_hour(client, code, keys, clock, stub, change=None):
     for tick in range(HOUR // TICK):
         clock["t"] = start + tick * TICK
         for _ in keys:
-            # The poll handler itself; skipping HTTP encoding of the queue keeps the hour fast.
-            assert main.poll(code)["code"] == code
+            # The poll handler itself (it renders its own JSON reply); skipping HTTP keeps the hour fast.
+            assert json.loads(main.poll(code).body)["code"] == code
             polls += 1
         if change and queue:
             change(tick, queue)
