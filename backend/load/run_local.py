@@ -36,6 +36,8 @@ from pathlib import Path
 import httpx
 import psutil
 
+from app.persistence import RoomStore
+
 from .sim import Party, Rates, Simulation, percentile, summarize
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -47,6 +49,12 @@ TMP_ROOT: str | None = None  # --tmp-root; None is the system temp directory
 
 
 # ── server ────────────────────────────────────────────
+def _party_files(state_path: Path) -> list[Path]:
+    """The per-party state files the app writes for this ROOM_STATE_PATH."""
+    d = RoomStore(state_path, 0).dir
+    return sorted(d.glob("*.json")) if d.is_dir() else []
+
+
 def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -183,7 +191,7 @@ def _collect(workers, outs) -> list[dict]:
 
 # ── watchers ─────────────────────────────────────────
 class Watcher(threading.Thread):
-    """Samples worker CPU and RSS every second and re-reads the state file to catch a torn write."""
+    """Samples worker CPU and RSS every second and re-reads every party file to catch a torn write."""
 
     def __init__(self, server: Server):
         super().__init__(daemon=True)
@@ -201,12 +209,14 @@ class Watcher(threading.Thread):
                 self.rss_mb.append(self.server.worker.memory_info().rss / 2**20)
             except psutil.NoSuchProcess:
                 break
-            try:
-                if self.server.state_path.exists():
-                    json.loads(self.server.state_path.read_text())
+            for f in _party_files(self.server.state_path):
+                try:
+                    json.loads(f.read_text())
                     self.file_reads += 1
-            except (OSError, ValueError) as e:
-                self.file_errors.append(f"{type(e).__name__}: {e}"[:200])
+                except FileNotFoundError:
+                    pass  # expired between the listing and the read
+                except (OSError, ValueError) as e:
+                    self.file_errors.append(f"{f.name}: {type(e).__name__}: {e}"[:200])
 
     def stop(self) -> dict:
         self._halt.set()
@@ -268,8 +278,8 @@ def _llm_check(stats: dict, elapsed_s: float) -> dict:
 
 
 def _verify_file(path: Path, expect: list[dict]) -> dict:
-    raw = json.loads(path.read_text())
-    parties = raw["parties"]
+    files = _party_files(path)
+    parties = {f.stem: json.loads(f.read_text())["party"] for f in files}
     missing, vote_mismatch, lost_adds, checked = 0, 0, 0, 0
     for e in expect:
         p = parties.get(e["code"])
@@ -283,7 +293,7 @@ def _verify_file(path: Path, expect: list[dict]) -> dict:
         queue = {q["track"]["id"] for q in p["queue"]}
         lost_adds += sum(1 for t in e["adds"] if t not in queue)
     return {"parties_in_file": len(parties), "parties_missing": missing, "tracks_checked": checked,
-            "vote_mismatches": vote_mismatch, "lost_adds": lost_adds, "bytes": path.stat().st_size}
+            "vote_mismatches": vote_mismatch, "lost_adds": lost_adds, "bytes": sum(f.stat().st_size for f in files)}
 
 
 def _merge_shards(shards: list[dict], since: float, until: float) -> dict:
@@ -448,18 +458,19 @@ def cmd_crash(args):
     server.kill()
     shards = _collect(workers, outs)
     merged = _merge_shards(shards, 0, duration)
-    pre_kill_bytes = server.state_path.stat().st_size
+    pre_kill_bytes = sum(f.stat().st_size for f in _party_files(server.state_path))
     restarted = Server(tmp, mock_latency_s=args.mock_latency)
     restarted.port, restarted.url = server.port, server.url
     startup = restarted.start()
     restored = restarted.stats()["parties"]
     restarted.stop()
+    tmp_files_left = [p.name for d in (tmp, RoomStore(server.state_path, 0).dir) for p in d.iterdir() if p.suffix == ".tmp"]
     result = {"mode": "crash", "args": vars(args), "parties": args.parties, "killed_at": killed_at,
               "votes_acked": merged["votes_acked"], "adds_acked": merged["adds_acked"],
               "traffic_errors": merged["traffic"]["errors"], "error_kinds": {
                   r: v["errors"] for r, v in merged["traffic"]["routes"].items() if v["errors"]},
               "state_bytes": pre_kill_bytes, "restart_to_healthy_s": round(startup, 2),
-              "parties_restored": restored, "tmp_files_left": [p.name for p in tmp.iterdir() if p.suffix == ".tmp"],
+              "parties_restored": restored, "tmp_files_left": tmp_files_left,
               "verify_file": _verify_file(server.state_path, merged["expect"])}
     print(json.dumps({k: v for k, v in result.items() if k != "args"}, indent=1), flush=True)
     _dump(args.out, result)

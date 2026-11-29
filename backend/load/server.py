@@ -10,8 +10,8 @@ What it changes, and nothing else:
 - The LLM agent gets one provider: a counting mock. No key is read and no network call is made, so a
   load run can press Generate as often as it likes. Provider keys, Spotify and YouTube settings are
   blanked as a second guard (no upstream search either).
-- room_store is a RoomStore subclass that times every save: waiting for the write lock, the snapshot
-  (taken under STATE_LOCK, so polls wait for it), and the whole call.
+- room_store is a RoomStore subclass that times every save: waiting for the party's write lock, the
+  snapshot (taken under STATE_LOCK, so polls wait for it), and the whole call.
 - _refresh_summary is wrapped to log each decision (called, cached, cooldown, in_flight) per party,
   with the prompt key, so a call for an unchanged room (a cache bypass) shows up.
 - A sampler task records event loop lag and busy threadpool threads every 100 ms.
@@ -20,6 +20,7 @@ What it changes, and nothing else:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import threading
 import time
@@ -58,48 +59,43 @@ class CountingMockProvider:
         return Completion(text=text, model=self.model, provider=self.name, latency_ms=self.latency_s * 1000)
 
 
-class _TimedLock:
-    """The store's write lock, recording how long each save waited for it."""
-
-    def __init__(self, local: threading.local):
-        self._lock = threading.Lock()
-        self._local = local
-
-    def __enter__(self):
-        t = time.perf_counter()
-        self._lock.acquire()
-        self._local.wait_ms = (time.perf_counter() - t) * 1000
-
-    def __exit__(self, *exc):
-        self._lock.release()
-
-
 class TimedRoomStore(RoomStore):
     def __init__(self, path, idle_ttl_seconds):
         super().__init__(path, idle_ttl_seconds)
         self._local = threading.local()
-        self._write_lock = _TimedLock(self._local)
         self.samples: list[tuple[float, float, float, float, int]] = []  # (at, total, wait, snapshot, bytes)
         self.max_bytes = 0
         self.failures = 0
 
-    def snapshot(self, parties):
+    @contextlib.contextmanager
+    def _party_lock(self, code):
         t = time.perf_counter()
-        text = super().snapshot(parties)
+        with super()._party_lock(code):
+            if self._local.wait_ms is None:  # the save's own lock, not a later expiry delete
+                self._local.wait_ms = (time.perf_counter() - t) * 1000
+            yield
+
+    def snapshot(self, parties, code):
+        t = time.perf_counter()
+        text = super().snapshot(parties, code)
         self._local.snapshot_ms = (time.perf_counter() - t) * 1000
-        self._local.bytes = len(text)
+        self._local.bytes = len(text or "")
         return text
 
-    def save(self, parties):
+    def state_bytes(self) -> int:
+        return sum(f.stat().st_size for f in self.dir.glob("*.json")) if self.dir and self.dir.is_dir() else 0
+
+    def save(self, parties, code):
         t = time.perf_counter()
-        self._local.wait_ms = self._local.snapshot_ms = 0.0
+        self._local.wait_ms = None
+        self._local.snapshot_ms = 0.0
         self._local.bytes = 0
-        ok = super().save(parties)
+        ok = super().save(parties, code)
         total = (time.perf_counter() - t) * 1000
         if not ok:
             self.failures += 1
         self.max_bytes = max(self.max_bytes, self._local.bytes)
-        self.samples.append((time.time(), total, self._local.wait_ms, self._local.snapshot_ms, self._local.bytes))
+        self.samples.append((time.time(), total, self._local.wait_ms or 0.0, self._local.snapshot_ms, self._local.bytes))
         return ok
 
 
@@ -161,7 +157,7 @@ async def load_stats(drain: int = 0):
         "save_failures": store.failures,
         "save_samples": list(store.samples),
         "max_state_bytes": store.max_bytes,
-        "state_file_bytes": store.path.stat().st_size if store.path and store.path.exists() else 0,
+        "state_file_bytes": store.state_bytes(),  # all party files together
         "loop_samples": list(_lag),
         "threadpool_limit": int(limiter.total_tokens),
         "llm_mock_calls": mock.calls,

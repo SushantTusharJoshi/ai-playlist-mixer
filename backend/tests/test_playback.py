@@ -364,7 +364,7 @@ def test_history_and_seq_survive_a_restart(client, room, tmp_path):
     _post(client, room, "play", {"track_id": f"yt-{YT[0]}"})
     _post(client, room, "next", {"expected_seq": 1})
     store = RoomStore(tmp_path / "r.json", 3600)
-    store.save(PARTIES)
+    store.save_all(PARTIES)
     restored = store.load()[room]
     assert restored.history == [f"yt-{YT[0]}"]
     assert restored.now_playing.seq == 2 and restored.now_playing.source == "youtube"
