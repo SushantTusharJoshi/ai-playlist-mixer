@@ -2,7 +2,7 @@
 
 A fair party queue across Spotify and YouTube. One host opens a party, up to 7 guests join from their phones with a 6-character code, and everyone adds, votes and watches the same queue. The queue is ranked for the whole room, then reordered so one genre cannot take over, and an AI DJ writes a short summary of the room's taste.
 
-Used by DMV Music Alliance since July 2026. Sonic Blue, their free platform for DMV artists, venues and fans, liked the shared fair-queue idea and built a similar music streaming feature into [sonic-blue.org](https://sonic-blue.org).
+Used by DMV Music Alliance since July 2026. Sonic Blue, their free platform for DMV artists, venues and fans, later built a similar music streaming feature into [sonic-blue.org](https://sonic-blue.org).
 
 **Backend:** [Railway](https://ai-playlist-mixer-production.up.railway.app) · **Security:** [SECURITY.md](SECURITY.md)
 
@@ -139,7 +139,7 @@ One player, `frontend/app/components/Player.tsx`, runs on both pages. Card: [pla
 
 ### Monitoring
 
-- Nightly drift check. Providers can swap the model behind the same name, so `.github/workflows/drift.yml` replays the live Groq suite every night at 07:00 UTC (and on manual runs) against `backend/evals/kit/baseline.groq.json`, with the same model, call cap and $0.05 cost cap as the main-branch job. The job summary shows the pass rate, critical failures, the change versus the baseline and the estimated cost.
+- Nightly drift check. Providers can swap the model behind the same name, so `.github/workflows/drift.yml` replays the live Groq suite every night at 07:13 UTC (cron `13 7 * * *`, and on manual runs; as of 2026-11-29 it has run by hand, not yet on the schedule) against `backend/evals/kit/baseline.groq.json`, with the same model, call cap and $0.05 cost cap as the main-branch job. The job summary shows the pass rate, critical failures, the change versus the baseline and the estimated cost.
 - Alerts. A failed critical case, a quality drop beyond the suite tolerance (15 points of pass rate or mean judge score on the non-critical cases, so one of seven quality cases may miss) or a run stopped by a cap fails the job and opens one issue labelled `drift`, "LLM summary drift detected", or comments on it if it is already open. A clean run comments on that open issue but never closes it. A run that breaks before scoring (outage, bad key) fails without touching the issue. Without the `GROQ_API_KEY` secret the job skips with a notice.
 - Re-baselining. After an intended change, with `GROQ_API_KEY` set, run `llm-eval-kit backend/evals/kit/party_summary.groq.json --provider groq --model openai/gpt-oss-120b --no-cache --max-cost 0.05 --baseline backend/evals/kit/baseline.groq.json --update-baseline` and commit the file. The committed baseline records an 11/11 run (4 critical security cases, 7 quality cases) from PR #23, where every judge score was 1.00.
 

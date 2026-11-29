@@ -42,13 +42,15 @@ python -m load.run_local recovery --high 150 --low 25 --ttl 300 --out /tmp/load/
 python -m load.prod --out /tmp/load/prod.json
 ```
 
+The JSON outputs went to `/tmp/load/` and are not committed, so the numbers below are the record of those runs; re-run the commands to check them.
+
 ## Environments and their limits
 
 | | Local | Production |
 |---|---|---|
 | Host | Apple silicon laptop, 14 cores, 24 GB, macOS, local SSD | Railway container, CPU and memory limits not visible from outside, state file on a Railway volume |
 | Server | `gunicorn load.server:app -w 1 -k uvicorn.workers.UvicornWorker` (the Procfile command, with the instrumented module), bound to 127.0.0.1, `ROOM_STATE_PATH` in a fresh temp directory per run | `backend/Procfile` |
-| LLM | counting mock, no network | real providers configured (`/health` says `ai: true`), never called: Generate was not sent |
+| LLM | counting mock, no network | never called: Generate was not sent (`/health` reports `ai: true`, but that only means the summary agent loaded; it is true with no provider keys too) |
 | Client | 4 traffic processes on the same machine, one shared connection pool each | 16 separate HTTP clients (one per device), over the internet |
 
 Limits to keep in mind:

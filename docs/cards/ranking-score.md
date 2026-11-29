@@ -14,7 +14,7 @@ For a group, score each item against every member and combine: average liking, h
 
 ```mermaid
 flowchart TD
-    A["STEP: pool every guest's candidate tracks, de-duplicated by id"] --> B["LOOP: score each candidate against every guest"]
+    A["STEP: pool every guest's candidate tracks plus tracks added to the queue by hand, de-duplicated by id"] --> B["LOOP: score each candidate against every guest"]
     B --> C["STEP: affinity per guest; matched at 0.55 or more"]
     C --> D["STEP: 0.55 x average affinity + 0.30 x coverage + 0.10 x popularity + clamped vote boost"]
     D --> B
