@@ -10,12 +10,14 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app import main, persistence
 from app.data import PARTIES
 from app.models.schemas import JoinRequest, PartySession, Track, VoteRequest
 from app.persistence import RoomStore
+from app.services import resolve
 from tests.conftest import host_headers
 
 BACKEND = Path(__file__).resolve().parents[1]
@@ -348,6 +350,38 @@ def test_expiry_right_after_a_track_change_keeps_the_change(client: TestClient, 
     assert lock.fired
     assert code in PARTIES
     assert _saved_party(room_file, code)["now_playing"]["track_id"] == track_id
+
+
+@pytest.mark.parametrize("action", ["play", "next", "prev"])
+def test_expiry_during_the_source_search_keeps_the_party(client: TestClient, room_file, monkeypatch, action):
+    """play, next and prev search for a playable source without the lock. A party that was idle past
+    the TTL until this request is stamped active at the first lookup, so an expiry during the search
+    (another party's save) cannot drop it and lose the host's change."""
+    resolve.reset_resolve_cache()
+    code = client.post("/party/create", json={}).json()["code"]
+    headers = host_headers(code)
+    track_id = "cat-expiry-race"  # no uri or YouTube id: playing it needs a source search
+    client.post(f"/party/{code}/add-track", headers=headers, json={"id": track_id, "name": "Song", "artist": "Band"})
+    p = PARTIES[code]
+    if action == "prev":
+        p.history = [track_id]
+    p.last_active_at = time.time() - main.settings.room_idle_ttl_seconds - 60  # idle until this request
+    expired = []
+
+    async def search_while_another_party_saves(tid, name, artist, has_spotify):
+        expired.extend(main.room_store.expire_idle(PARTIES))
+        return {"youtube_id": "bbbbbbbbbbb"}
+    monkeypatch.setattr(main, "resolve_track", search_while_another_party_saves)
+    monkeypatch.setattr(main, "can_resolve", lambda has_spotify: True)
+    body = {"track_id": track_id} if action == "play" else {"expected_seq": 0}
+
+    r = client.post(f"/party/{code}/{action}", headers=headers, json=body)
+
+    assert r.status_code == 200
+    assert expired == []
+    assert code in PARTIES
+    assert _saved_party(room_file, code)["now_playing"]["track_id"] == track_id
+    resolve.reset_resolve_cache()
 
 
 def test_parties_that_expired_while_down_have_their_files_deleted_on_load(tmp_path):

@@ -394,6 +394,7 @@ async def play_track(code: str, req: PlayRequest, x_host_key: str | None = Heade
         item = playback.find(p.queue, req.track_id)
         if item is None: raise HTTPException(404, "Track is not in the queue")
         has_spotify = bool(p.spotify_token)
+        p.last_active_at = time.time()  # before the search: an expiry while it runs must not drop the party
     choice = await _choose(p, [item], has_spotify)
     if choice is None:
         raise HTTPException(409, "No playable source for this track: connect Spotify, or add it from a YouTube result")
@@ -418,6 +419,7 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
         has_spotify = bool(p.spotify_token)
         # STEP: unplayed tracks after the current one, then the ones before it
         candidates = playback.next_candidates(p, req.shuffle)
+        p.last_active_at = time.time()  # before the search: an expiry while it runs must not drop the party
     # STEP: first one this host can play (catalog tracks are matched to a source, at most 3 searches)
     choice = await _choose(p, candidates, has_spotify)
     wrapped = False
@@ -454,6 +456,7 @@ async def play_prev(code: str, req: SkipRequest, x_host_key: str | None = Header
         seq = p.now_playing.seq
         has_spotify = bool(p.spotify_token)
         candidates = playback.previous_candidates(p)
+        p.last_active_at = time.time()  # before the search: an expiry while it runs must not drop the party
     choice = await _choose(p, candidates, has_spotify)
     with STATE_LOCK:
         if p.now_playing.seq != seq:
