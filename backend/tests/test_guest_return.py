@@ -29,14 +29,14 @@ def test_a_returning_key_gets_its_own_member_record_back(client: TestClient, par
 
 
 def test_a_returning_key_gets_back_into_a_full_party(client: TestClient, party_code: str):
-    guests = [_join(client, party_code, f"Guest {i}") for i in range(main.MAX_DEVICES)]
+    guests = [_join(client, party_code, f"Guest {i}") for i in range(main.MAX_GUESTS)]
     # a new device is still refused
     full = client.post(f"/party/{party_code}/join", json={"display_name": "Guest 3", "genre": "jazz"})
     assert full.status_code == 400 and "full" in full.json()["detail"]
-    # the guest who reloads keeps their seat, and it is the same device, not an eighth one
+    # the guest who reloads keeps their seat, and it is the same seat, not a tenth guest
     back = client.get(f"/party/{party_code}/me", headers={"X-User-Key": guests[3]["user_key"]})
     assert back.status_code == 200 and back.json()["user_id"] == guests[3]["user_id"]
-    assert len(client.get(f"/party/{party_code}/poll").json()["members"]) == main.MAX_DEVICES
+    assert len(client.get(f"/party/{party_code}/poll").json()["members"]) == main.MAX_GUESTS
 
 
 def test_only_the_key_proves_a_seat(client: TestClient, party_code: str):

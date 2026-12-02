@@ -238,7 +238,7 @@ def test_a_save_writes_only_its_own_party(tmp_path, monkeypatch):
 
 
 def test_concurrent_endpoint_calls_keep_counts_and_file_consistent(client: TestClient, room_file):
-    """20 joins and 7 x 20 votes from parallel threads: no lost update, cap holds, file matches memory."""
+    """20 joins and 9 x 20 votes from parallel threads: no lost update, cap holds, file matches memory."""
     code = client.post("/party/create", json={}).json()["code"]
     key = PARTIES[code].host_key
 
@@ -247,14 +247,14 @@ def test_concurrent_endpoint_calls_keep_counts_and_file_consistent(client: TestC
     def do_join(i):
         try:
             joined.append(main.join(code=code, req=JoinRequest(display_name=f"G{i}", genre="pop")))
-        except Exception as e:  # the 8th+ join is rejected with HTTP 400
+        except Exception as e:  # the 10th+ join is rejected with HTTP 400
             errors.append(e)
     threads = [threading.Thread(target=do_join, args=(i,)) for i in range(20)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
-    assert len(PARTIES[code].members) == main.MAX_DEVICES == len(joined)
+    assert len(PARTIES[code].members) == main.MAX_GUESTS == 9 == len(joined)
 
     queue = client.post(f"/party/{code}/generate-queue", headers={"X-Host-Key": key}).json()["queue"]
     tracks = [q["track_id"] for q in queue]

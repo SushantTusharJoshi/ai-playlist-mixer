@@ -1,8 +1,8 @@
 """PM-N4 cost bound: LLM summary calls over one simulated hour of a party.
 
-Fake clock (time.time), fake provider that counts calls. Seven guest devices poll every
-3 seconds and the host presses Generate on every tick (worst case: the host page itself
-waits 30 s between presses). Generate is the only route that can call the model.
+Fake clock (time.time), fake provider that counts calls. Ten devices (nine guests and the host)
+poll every 1.5 seconds and the host presses Generate every 3 seconds (worst case: the host page
+itself waits 30 s between presses). Generate is the only route that can call the model.
 """
 from __future__ import annotations
 
@@ -19,8 +19,10 @@ from tests.conftest import host_headers
 from tests.stubs import StubProvider
 
 HOUR = 3600
-TICK = 3  # seconds between polls
-DEVICES = 7
+TICK = 3  # seconds between Generate presses
+POLL_EVERY = 1.5  # seconds between polls, POLL_INTERVAL_MS in frontend/lib/room.ts
+GUESTS = 9  # MAX_GUESTS in app/main.py
+DEVICES = GUESTS + 1  # the host's page polls too
 MAX_CALLS_PER_HOUR = HOUR // 30  # one call per 30-second cooldown window
 
 
@@ -43,31 +45,37 @@ def party(client: TestClient):
     code = client.post("/party/create", json={}).json()["code"]
     genres = ["pop", "rock", "jazz", "hip hop", "edm", "latin", "r&b"]
     keys = []
-    for i in range(DEVICES):
+    for i in range(GUESTS):
         resp = client.post(f"/party/{code}/join", json={"display_name": f"Guest {i}", "genre": genres[i % len(genres)]})
         assert resp.status_code == 200, resp.text
         keys.append(resp.json()["user_key"])
     return code, keys
 
 
+def _poll_all(code) -> int:
+    for _ in range(DEVICES):
+        # The poll handler itself (it renders its own JSON reply); skipping HTTP keeps the hour fast.
+        assert json.loads(main.poll(code).body)["code"] == code
+    return DEVICES
+
+
 def _run_hour(client, code, keys, clock, stub, change=None):
-    """Play one hour in 3-second ticks. `change(tick, queue)` may alter the room before Generate."""
+    """Play one hour in 3-second ticks, polls every 1.5 s. `change(tick, queue)` may alter the room before Generate."""
     start = clock["t"]
     polls = 0
     queue = []
     assert client.get(f"/party/{code}/poll").status_code == 200  # the route, once, over HTTP
     for tick in range(HOUR // TICK):
         clock["t"] = start + tick * TICK
-        for _ in keys:
-            # The poll handler itself (it renders its own JSON reply); skipping HTTP keeps the hour fast.
-            assert json.loads(main.poll(code).body)["code"] == code
-            polls += 1
+        polls += _poll_all(code)
         if change and queue:
             change(tick, queue)
         resp = client.post(f"/party/{code}/generate-queue", headers=host_headers(code))
         assert resp.status_code == 200
         queue = resp.json()["queue"]
-    assert polls == DEVICES * HOUR // TICK
+        clock["t"] = start + tick * TICK + POLL_EVERY  # the second poll of every device in this tick
+        polls += _poll_all(code)
+    assert polls == DEVICES * int(HOUR / POLL_EVERY)
     return stub.calls
 
 

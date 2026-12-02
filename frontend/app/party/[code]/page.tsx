@@ -7,6 +7,7 @@ import { joinErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
+import { MAX_GUESTS, POLL_INTERVAL_MS } from '@/lib/room';
 
 export default function PartyPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -36,7 +37,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const timer = useRef<any>(null);
   const dropRef = useRef<HTMLDivElement>(null);
 
-  // What it does: every 3 seconds pulls the room and changes only what changed, so playback does not restart.
+  // What it does: every 1.5 seconds pulls the room and changes only what changed, so playback does not restart.
   // Catch it: "Why polling instead of WebSockets, and how do you stop a poll from restarting the video?"
   // Card: docs/cards/polling-sync.md
   const poll = useCallback(async () => {
@@ -53,11 +54,11 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     } catch {}
   }, [code]);
 
-  // LOOP: poll now, then every 3000 ms until the page closes
+  // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
   useEffect(() => { rememberUtm(window.location.search); }, []);
   // A guest who reloads or comes back keeps their seat: the stored key is checked with the server.
   useEffect(() => { restoreGuest(code, api).then(r => { if (typeof r === 'object') adopt(r); }).finally(() => setRestoring(false)); }, [code]);
-  useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
+  useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
   useEffect(() => {
     const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
@@ -152,9 +153,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
                 onClick={() => setSelGenre(selGenre === g ? '' : g)}>{g}</button>
             ))}
           </div>
-          <button className="btn btn-primary" onClick={joinParty} disabled={!userName.trim() || joining || members.length >= 7}
+          <button className="btn btn-primary" onClick={joinParty} disabled={!userName.trim() || joining || members.length >= MAX_GUESTS}
             style={{ marginTop: 24, padding: '12px 36px', fontSize: 15, borderRadius: 24 }}>
-            {members.length >= 7 ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
+            {members.length >= MAX_GUESTS ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
           </button>
           {joinMsg && <p role="alert" style={{ marginTop: 14, fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{joinMsg}</p>}
         </div>

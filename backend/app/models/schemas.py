@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 
 # Length caps keep guest-supplied text small: it is shown on every device
-# every 3 seconds and display names reach the LLM prompt.
+# every 1.5 seconds and display names reach the LLM prompt.
 class Track(BaseModel):
     id: str = Field(min_length=1, max_length=120)
     name: str = Field(max_length=300)

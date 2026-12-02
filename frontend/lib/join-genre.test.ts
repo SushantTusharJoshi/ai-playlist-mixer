@@ -12,7 +12,7 @@ const guest = readFileSync(join(appDir, 'party', '[code]', 'page.tsx'), 'utf8');
 const fail = (detail: unknown) => new Error(JSON.stringify({ detail }));
 
 test('a refused join reads as a plain sentence, never the raw reply', () => {
-  assert.equal(joinErrorMessage(fail('Party is full (7 devices max)')), 'Party is full (7 devices max)');
+  assert.equal(joinErrorMessage(fail('Party is full (9 guests plus the host, 10 people)')), 'Party is full (9 guests plus the host, 10 people)');
   assert.equal(joinErrorMessage(fail('Enter a name')), 'Enter a name');
   assert.equal(joinErrorMessage(fail("Pick from: ['pop', 'hip hop']")), 'Pick a genre from the list, or leave it blank.');
   assert.equal(joinErrorMessage(fail('Party not found')), 'This party has ended or the code is wrong. Check the link with the host.');

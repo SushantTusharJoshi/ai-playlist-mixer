@@ -122,7 +122,8 @@ def test_party_not_found(client: TestClient):
 
 
 def test_join_rejects_at_capacity(client: TestClient, party_code: str):
-    genres = ["pop", "rock", "hip hop", "jazz", "edm", "r&b", "latin"]
+    # 9 guests plus the host is 10 people; the 10th guest is refused
+    genres = ["pop", "rock", "hip hop", "jazz", "edm", "r&b", "latin", "k-pop", "country"]
     for i, genre in enumerate(genres):
         resp = client.post(
             f"/party/{party_code}/join",
@@ -136,18 +137,19 @@ def test_join_rejects_at_capacity(client: TestClient, party_code: str):
     )
     assert resp.status_code == 400
     assert "full" in resp.json()["detail"].lower()
+    assert resp.json()["detail"] == "Party is full (9 guests plus the host, 10 people)"
 
 
 def test_join_stays_at_limit(client: TestClient, party_code: str):
-    genres = ["pop", "rock", "hip hop", "jazz", "edm", "r&b", "latin"]
-    for i, genre in enumerate(genres):
+    genres = ["pop", "rock", "hip hop", "jazz", "edm", "r&b", "latin", "k-pop", "country", "pop"]
+    for i, genre in enumerate(genres):  # 10 guests try; the 10th is refused
         client.post(
             f"/party/{party_code}/join",
             json={"display_name": f"User{i}", "genre": genre},
         )
 
     resp = client.get(f"/party/{party_code}/poll")
-    assert len(resp.json()["members"]) == 7
+    assert len(resp.json()["members"]) == 9
 
 
 def test_summary_cooldown(client: TestClient, party_with_member: tuple[str, str]):

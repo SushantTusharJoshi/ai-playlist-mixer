@@ -192,13 +192,14 @@ def poll(code: str):
         p = _party(code)
         p.last_active_at = time.time()  # polling devices keep the party alive; not saved on its own
         body = _poll_body(p)
-    # Every device polls every 3 s, so this is most of the traffic. Returning the dict would make FastAPI
+    # Every device polls every 1.5 s, so this is most of the traffic. Returning the dict would make FastAPI
     # run jsonable_encoder on it on the event loop thread (0.73 ms of the 1.0 ms a poll cost at 300
     # parties, docs/load/load-poll-encoding-2026-11-29.md). The body is plain JSON already, so render it
     # here, in the threadpool: same bytes (test_poll_reply_is_the_same_bytes_as_fastapis_default_encoding).
     return JSONResponse(body)
 
-MAX_DEVICES = 7
+# Guests per party. The host's device is not a member, so a full party is 9 guests plus the host: 10 people.
+MAX_GUESTS = 9
 NO_GENRE = {"energy": 0.5, "danceability": 0.5, "related": []}  # a guest who picked no genre
 
 # ── Join ──────────────────────────────────────────
@@ -215,9 +216,9 @@ def join(code: str, req: JoinRequest):
     if genre and genre not in GENRE_DEFAULTS: raise HTTPException(400, f"Pick from: {AVAILABLE_GENRES}")
     display_name = " ".join(req.display_name.split())
     if not display_name: raise HTTPException(400, "Enter a name")
-    # DECISION: at most 7 devices (checked under STATE_LOCK, so parallel joins cannot overshoot)
-    if len(p.members) >= MAX_DEVICES:
-        raise HTTPException(400, f"Party is full ({MAX_DEVICES} devices max)")
+    # DECISION: at most 9 guests, 10 people with the host (checked under STATE_LOCK, so parallel joins cannot overshoot)
+    if len(p.members) >= MAX_GUESTS:
+        raise HTTPException(400, f"Party is full ({MAX_GUESTS} guests plus the host, {MAX_GUESTS + 1} people)")
     # STEP: build the guest's taste profile from the genre defaults; with no genre the guest brings no
     # candidates of their own, has neutral taste, and the playlist is padded from the catalog
     d = GENRE_DEFAULTS.get(genre, NO_GENRE)

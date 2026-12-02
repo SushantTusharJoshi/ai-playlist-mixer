@@ -27,7 +27,7 @@ export default function AdminPage({ params }: { params: Promise<{ code: string }
   return (
     <div className="container">
       <div className="page-header">
-        <h1>Admin — ML Insights</h1>
+        <h1>Admin: ML Insights</h1>
         <span className="code">{code}</span>
         <span style={{ fontSize: 12, color: 'var(--tx2)', marginLeft: 'auto' }}>
           {members.length} listeners · {queue.length} tracks

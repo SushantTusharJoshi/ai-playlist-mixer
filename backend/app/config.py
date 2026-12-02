@@ -21,10 +21,11 @@ class Settings(BaseSettings):
     # Empty: try groq, then openai, then bedrock. Or name exactly one of them.
     llm_provider: str = ""
     youtube_api_key: str = ""
-    # About 80% of where one instance broke in the 2026-11-29 load run (healthy at 400, collapsed at 500 on
-    # an Apple M4 Pro laptop): party 401 gets a 503 instead of slowing every party. See
-    # docs/load/load-poll-encoding-2026-11-29.md. Set MAX_PARTIES lower if the host CPU is slower.
-    max_parties: int = 400
+    # 80% of 175, the lowest load that collapsed in the 2026-12-02 run at 10 devices per party polling every
+    # 1.5 s (Apple M4 Pro laptop; healthy through 225 on a quiet machine, collapsed at 250, and once at 175
+    # while other jobs loaded it): party 141 gets a 503 instead of slowing every party. See
+    # docs/load/load-10-people-1.5s-polls-2026-12-02.md. Set MAX_PARTIES lower if the host CPU is slower.
+    max_parties: int = 140
     max_queue: int = 200
     youtube_calls_per_minute: int = 30
     # Tracks Generate Queue aims for. Kept between 20 and 30 (the proposal's MVP scope): a value

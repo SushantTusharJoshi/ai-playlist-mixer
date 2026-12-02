@@ -1,6 +1,6 @@
-"""Party traffic model: one host and seven guest devices per party, as the pages behave.
+"""Party traffic model: one host and nine guest devices per party, as the pages behave.
 
-- Every device polls GET /party/{code}/poll every 3 seconds on a timer, without waiting for the
+- Every device polls GET /party/{code}/poll every 1.5 seconds on a timer, without waiting for the
   previous reply (the pages use setInterval), so a slow server is measured, not hidden.
 - Guests vote (Poisson, mean `vote_every` seconds each) on a track in the top 10 they last saw, and
   add a track now and then (`add_every`). Each guest votes one request at a time and remembers its
@@ -27,12 +27,12 @@ import httpx
 
 GENRES = ["pop", "hip hop", "r&b", "rock", "edm", "indie", "latin", "k-pop", "country", "jazz"]
 TRACK_GENRES = ["pop", "rock", "edm", "indie", "jazz", "latin"]
-GUESTS = 7  # MAX_DEVICES in app/main.py; the host polls too, so 8 devices per party
+GUESTS = 9  # MAX_GUESTS in app/main.py; the host polls too, so 10 devices per party
 
 
 @dataclass
 class Rates:
-    poll_interval: float = 3.0
+    poll_interval: float = 1.5  # POLL_INTERVAL_MS in frontend/lib/room.ts
     vote_every: float | None = 60.0  # mean seconds between votes, per guest
     add_every: float | None = 300.0  # mean seconds between added tracks, per guest
     generate_every: float | None = 120.0  # host Generate; None means never

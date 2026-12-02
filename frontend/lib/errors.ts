@@ -19,7 +19,7 @@ export function vetoErrorMessage(err: unknown): string {
   return detail || 'Could not veto this track. Try again.';
 }
 
-// What a guest sees when a join is refused: the server's own short sentences ("Party is full (7 devices max)",
+// What a guest sees when a join is refused: the server's own short sentences ("Party is full (9 guests plus the host, 10 people)",
 // "Enter a name"), plainer words for the rest, and never the raw reply.
 export function joinErrorMessage(err: unknown): string {
   const detail = errorMessage(err, '');

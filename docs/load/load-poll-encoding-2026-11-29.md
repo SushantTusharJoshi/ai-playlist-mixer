@@ -2,6 +2,8 @@
 
 Before and after numbers for rendering the poll reply in the route instead of through FastAPI's `jsonable_encoder`. The [per-party files report](load-per-party-files-2026-11-28.md) found one instance healthy through 300 parties and collapsing at 325, with the event loop's time mostly spent encoding poll replies (inferred there, not profiled). This run profiles it first, then changes it.
 
+Update 2026-12-02: parties now hold 10 people and poll every 1.5 s, so these numbers are history. Re-measured in [10 people, 1.5 s polls](load-10-people-1.5s-polls-2026-12-02.md): healthy through 225 parties, collapsed at 250 (and once at 175 on a busy machine), and `MAX_PARTIES` is 140.
+
 ## Summary
 
 - Profile (before the change): a poll cost the server process 1.005 ms, of which `jsonable_encoder` took 0.73 ms (72%) and the JSON render 0.11 ms. Under cProfile the encoder was 88% of the process's Python time. So encoding was the main cost, as PR #34 inferred.

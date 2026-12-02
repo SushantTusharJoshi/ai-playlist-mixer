@@ -4,7 +4,7 @@ Code: `frontend/app/components/Player.tsx` (one player for host and guests), pur
 
 ## The question
 
-"Polls every 3 s, a track-end event and a Next tap all touch playback. Why does nothing stutter or double skip?"
+"Polls every 1.5 s, a track-end event and a Next tap all touch playback. Why does nothing stutter or double skip?"
 
 ## How to catch it
 
