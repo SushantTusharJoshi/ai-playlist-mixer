@@ -3,6 +3,7 @@ import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
 import { restoreGuest, saveUserKey, type Guest } from '../../../lib/guest-session';
+import { joinErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
@@ -23,6 +24,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [userName, setUserName] = useState('');
   const [selGenre, setSelGenre] = useState('');
   const [joining, setJoining] = useState(false);
+  const [joinMsg, setJoinMsg] = useState('');
   // True until the stored seat (if any) is checked, so a returning guest never sees the join form first.
   const [restoring, setRestoring] = useState(true);
   const [voted, setVoted] = useState<Record<string, number>>({});
@@ -65,17 +67,17 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
 
   async function joinParty() {
     if (!userName.trim()) return;
-    setJoining(true);
+    setJoining(true); setJoinMsg('');
     try {
       // A key from an earlier visit is the same seat, never a new one: use it instead of joining again.
       const back = await restoreGuest(code, api);
       if (typeof back === 'object') { adopt(back); poll(); }
-      else if (back === 'offline') alert('Could not reach the party. Check your connection and try again.');
+      else if (back === 'offline') setJoinMsg('Could not reach the party. Check your connection and try again.');
       else {
         const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre, utm: loadUtm() }) });
         saveUserKey(code, d.user_key || ''); setUserId(d.user_id); setUserKey(d.user_key || ''); poll();
       }
-    } catch (e: any) { alert(e.message); }
+    } catch (e) { setJoinMsg(joinErrorMessage(e)); }
     setJoining(false);
   }
 
@@ -154,6 +156,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
             style={{ marginTop: 24, padding: '12px 36px', fontSize: 15, borderRadius: 24 }}>
             {members.length >= 7 ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
           </button>
+          {joinMsg && <p role="alert" style={{ marginTop: 14, fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{joinMsg}</p>}
         </div>
       </div>
     );

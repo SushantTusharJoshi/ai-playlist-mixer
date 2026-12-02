@@ -18,3 +18,12 @@ export function vetoErrorMessage(err: unknown): string {
   if (detail === 'Host key required') return 'Only the device that created this party can veto';
   return detail || 'Could not veto this track. Try again.';
 }
+
+// What a guest sees when a join is refused: the server's own short sentences ("Party is full (7 devices max)",
+// "Enter a name"), plainer words for the rest, and never the raw reply.
+export function joinErrorMessage(err: unknown): string {
+  const detail = errorMessage(err, '');
+  if (detail.startsWith('Pick from:')) return 'Pick a genre from the list, or leave it blank.';
+  if (detail === 'Party not found') return 'This party has ended or the code is wrong. Check the link with the host.';
+  return detail || 'Could not join. Check your connection and try again.';
+}

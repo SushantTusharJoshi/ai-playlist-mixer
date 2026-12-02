@@ -14,11 +14,11 @@ Separate "can find the room" from "can act in the room". A short shareable code 
 
 ```mermaid
 flowchart TD
-    A["STEP: find the party by code; unknown is 404"] --> B{"DECISION: known genre and a non-blank name?"}
+    A["STEP: find the party by code; unknown is 404"] --> B{"DECISION: genre empty or on the list, and a non-blank name?"}
     B -- no --> X["400"]
     B -- yes --> C{"DECISION: fewer than 7 devices?"}
     C -- no --> Y["400 party is full"]
-    C -- yes --> D["STEP: build the taste profile from genre defaults"]
+    C -- yes --> D["STEP: build the taste profile from genre defaults; no genre: neutral taste, no candidates"]
     D --> E["RETURN: user id plus a secret user key"]
 ```
 
@@ -26,6 +26,7 @@ flowchart TD
 
 - Join now returns a `user_key` (`secrets.token_urlsafe(16)`); votes and additions need it.
 - Names are capped at 40 characters and flattened to one line.
+- Genre is optional, as the join page says: an empty, null or missing genre joins with no candidates of their own (it used to be 400 or 422). A genre not on the list is still 400 (`backend/tests/test_join_genre.py`).
 - The 7-device check runs under `STATE_LOCK`; a test runs 20 parallel joins and gets exactly 7.
 - A guest who reloads keeps their seat: the page stores the user key per party in `localStorage` and checks it with `GET /party/{code}/me`, which returns only that key's own member record. Before, the key lived only in page memory, so a reload joined again as a second member with the same name, or got 400 in a full party (`backend/tests/test_guest_return.py`).
 

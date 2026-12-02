@@ -54,7 +54,7 @@ def build_summary_prompt(users: list[UserProfile], queue: list[QueueItem],
                          now_playing: NowPlaying | None = None) -> str:
     """User message for the summary call. Guest text sits inside a fenced data block."""
     user_lines = "\n".join(
-        f"- guest: {clean_field(u.display_name, NAME_MAX_CHARS)!r}; genre={clean_field(u.genre, 20)}; "
+        f"- guest: {clean_field(u.display_name, NAME_MAX_CHARS)!r}; genre={clean_field(u.genre, 20) or 'none'}; "
         f"energy={u.preferred_energy}"
         for u in users
     )

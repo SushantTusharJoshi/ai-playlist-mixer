@@ -199,6 +199,7 @@ def poll(code: str):
     return JSONResponse(body)
 
 MAX_DEVICES = 7
+NO_GENRE = {"energy": 0.5, "danceability": 0.5, "related": []}  # a guest who picked no genre
 
 # ── Join ──────────────────────────────────────────
 # What it does: adds a guest to a party by its 6-character code and hands back a secret user key.
@@ -209,21 +210,23 @@ MAX_DEVICES = 7
 def join(code: str, req: JoinRequest):
     # STEP: find the party; an unknown code is a 404
     p = _party(code)
-    # DECISION: genre must be one we have defaults for, and the name must not be blank
-    genre = req.genre.lower().strip()
-    if genre not in GENRE_DEFAULTS: raise HTTPException(400, f"Pick from: {AVAILABLE_GENRES}")
+    # DECISION: genre is optional, but one that is given must be one we have defaults for; the name must not be blank
+    genre = (req.genre or "").lower().strip()
+    if genre and genre not in GENRE_DEFAULTS: raise HTTPException(400, f"Pick from: {AVAILABLE_GENRES}")
     display_name = " ".join(req.display_name.split())
     if not display_name: raise HTTPException(400, "Enter a name")
     # DECISION: at most 7 devices (checked under STATE_LOCK, so parallel joins cannot overshoot)
     if len(p.members) >= MAX_DEVICES:
         raise HTTPException(400, f"Party is full ({MAX_DEVICES} devices max)")
-    # STEP: build the guest's taste profile from the genre defaults
-    d = GENRE_DEFAULTS[genre]
+    # STEP: build the guest's taste profile from the genre defaults; with no genre the guest brings no
+    # candidates of their own, has neutral taste, and the playlist is padded from the catalog
+    d = GENRE_DEFAULTS.get(genre, NO_GENRE)
     uid = f"user-{uuid.uuid4().hex[:8]}"
     user_key = secrets.token_urlsafe(16)
     u = UserProfile(id=uid, display_name=display_name, source="custom", genre=genre,
                     top_genres=d["related"][:3], preferred_energy=d["energy"],
-                    preferred_danceability=d["danceability"], candidate_tracks=tracks_for_genre(genre, 12))
+                    preferred_danceability=d["danceability"],
+                    candidate_tracks=tracks_for_genre(genre, 12) if genre else [])
     u = profile_agent.normalize_dummy_user(u)
     p.members.append(u)
     p.member_keys[user_key] = uid
