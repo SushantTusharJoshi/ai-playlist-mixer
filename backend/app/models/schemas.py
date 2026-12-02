@@ -61,6 +61,14 @@ class NowPlaying(BaseModel):
     updated_at: float = 0
     ended: bool = False  # the queue ran out: nothing left to play
 
+class SkipRecord(BaseModel):
+    """One press of Next on a playing track: taste feedback for this party's ranking."""
+    track_id: str
+    source: str = ""  # "spotify", "youtube" or "" (what the track was playing from)
+    genres: list[str] = Field(default_factory=list)  # kept so the genre penalty survives the track leaving the queue
+    by: str = ""  # who pressed it: "host" (only the host can press Next)
+    at: float = 0
+
 class PartySession(BaseModel):
     code: str
     host_id: str
@@ -78,6 +86,8 @@ class PartySession(BaseModel):
     # Track ids played before the current one, oldest first. Previous pops from it,
     # and Next skips anything in it.
     history: list[str] = Field(default_factory=list)
+    # Skips in this party, oldest first; ranking turns them into a small penalty.
+    skips: list[SkipRecord] = Field(default_factory=list)
     # Secret returned only to the device that created the party. Host-only
     # endpoints (playback, queue generation, Spotify token) require it.
     host_key: str = ""
@@ -129,6 +139,9 @@ class SkipRequest(BaseModel):
     expected_seq: int | None = None
     repeat: bool = False
     shuffle: bool = False
+    # True when the host pressed Next on a playing track (a skip, recorded as feedback). False for a
+    # track that ended or could not load, which says nothing about taste.
+    skipped: bool = False
 
 class PlaybackRequest(BaseModel):
     seq: int

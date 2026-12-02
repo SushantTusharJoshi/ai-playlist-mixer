@@ -31,6 +31,7 @@ from app.models.schemas import (
     PlayRequest,
     QueueItem,
     SearchRequest,
+    SkipRecord,
     SkipRequest,
     Track,
     UserProfile,
@@ -237,7 +238,8 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         # instead of dropping them, and keep their source and "added by" credit.
         pool = {t.id for u in p.members for t in u.candidate_tracks}
         added = {q.track.id: q for q in p.queue if q.track.id not in pool}
-        p.queue = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()])
+        p.queue = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()],
+                                     skips=p.skips)
         for item in p.queue:
             if item.track.id in added:
                 credit = [r for r in added[item.track.id].reasons if r.startswith(ADDED_REASONS)]
@@ -444,6 +446,9 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
         # DECISION: someone else changed the track while we searched
         if p.now_playing.seq != seq:
             return _np_reply(p, False)
+        # STEP: a Next press on a playing track is a skip: keep it as feedback for ranking
+        if req.skipped:
+            _record_skip(p, "host")
         if choice is None:
             # RETURN: queue finished; the room shows it ended
             playback.end_queue(p)
@@ -454,6 +459,20 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
         p.last_active_at = time.time()
         body = _np_reply(p, True)
     return await _commit(p, body)
+
+SKIPS_MAX = 500  # per party; the oldest skips drop off first
+
+
+def _record_skip(p: PartySession, by: str) -> None:
+    """Record a skip of the current track (call under STATE_LOCK, before the track changes)."""
+    np = p.now_playing
+    if not np.track_id or np.ended:
+        return  # nothing was playing, so nothing was skipped
+    item = playback.find(p.queue, np.track_id)
+    genres = list(item.track.genres) if item else []
+    p.skips.append(SkipRecord(track_id=np.track_id, source=np.source, genres=genres, by=by, at=time.time()))
+    del p.skips[:-SKIPS_MAX]
+
 
 @app.post("/party/{code}/prev")
 async def play_prev(code: str, req: SkipRequest, x_host_key: str | None = Header(None)):

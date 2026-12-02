@@ -16,7 +16,8 @@ For a group, score each item against every member and combine: average liking, h
 flowchart TD
     A["STEP: pool every guest's candidate tracks plus tracks added to the queue by hand, de-duplicated by id"] --> B["LOOP: score each candidate against every guest"]
     B --> C["STEP: affinity per guest; matched at 0.55 or more"]
-    C --> D["STEP: 0.55 x average affinity + 0.30 x coverage + 0.10 x popularity + clamped vote boost"]
+    C --> S["STEP: this party's skips cost the track a little, and its genres less"]
+    S --> D["STEP: 0.55 x average affinity + 0.30 x coverage + 0.10 x popularity + clamped vote boost - skip penalty"]
     D --> B
     B -- done --> E["RETURN: best score first"]
 ```
@@ -26,6 +27,7 @@ Affinity per guest: 50% genre overlap (Jaccard), 25% energy closeness, 20% dance
 ## Slips (what changed)
 
 - The vote clamp now comes from one helper, `vote_boost`, shared by ranking and the vote endpoint, so the two cannot drift apart.
+- Skips are feedback too. `skip_penalty` (in `voting_agent.py`) takes 0.06 per skip of the track (at most 2 counted) and 0.015 per skipped track that shared its most-skipped genre (at most 4 counted), so skips cost at most 0.18, less than five votes.
 
 ## Interviewer questions
 

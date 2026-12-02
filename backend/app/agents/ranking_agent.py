@@ -1,8 +1,9 @@
 from collections import defaultdict
 
+from app.agents.voting_agent import skip_penalty
 from app.agents.voting_agent import vote_boost as clamped_vote_boost
 from app.ml.features import user_track_affinity
-from app.models.schemas import QueueItem, Track, UserProfile
+from app.models.schemas import QueueItem, SkipRecord, Track, UserProfile
 
 
 class RankingAgent:
@@ -28,8 +29,9 @@ class RankingAgent:
     # Catch it: "How do you rank songs for a group instead of one listener?"
     # Card: docs/cards/ranking-score.md
     def rank(self, users: list[UserProfile], votes: dict[str, int] | None = None,
-             extra: list[Track] | None = None) -> list[QueueItem]:
+             extra: list[Track] | None = None, skips: list[SkipRecord] | None = None) -> list[QueueItem]:
         votes = votes or defaultdict(int)
+        skips = skips or []
         # STEP: pool every guest's candidate tracks plus tracks added to the queue by hand, de-duplicated by id
         candidates = self.build_candidate_pool(users, extra)
         queue: list[QueueItem] = []
@@ -42,9 +44,11 @@ class RankingAgent:
             avg_affinity = sum(affinities.values()) / max(len(affinities), 1)
             coverage = len(matched_users) / max(len(users), 1)
             vote_boost = clamped_vote_boost(votes.get(track.id, 0))
+            # STEP: this party's skips cost the track a little, and its genres less
+            penalty = skip_penalty(track, skips)
 
-            # STEP: blend average affinity, coverage, popularity and the clamped vote boost
-            score = 0.55 * avg_affinity + 0.30 * coverage + 0.10 * track.popularity + vote_boost
+            # STEP: blend average affinity, coverage, popularity, the clamped vote boost and the skip penalty
+            score = 0.55 * avg_affinity + 0.30 * coverage + 0.10 * track.popularity + vote_boost - penalty
 
             reasons = []
             if coverage >= 0.5:
