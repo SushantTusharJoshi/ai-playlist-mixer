@@ -1,7 +1,8 @@
+import re
 import time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # Length caps keep guest-supplied text small: it is shown on every device
@@ -36,6 +37,8 @@ class QueueItem(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     votes: int = 0
     matched_users: list[str] = Field(default_factory=list)
+    # Who added it by hand: a guest's user id or "host"; "" for generated tracks and older saves.
+    added_by: str = ""
 
 class ClusterInfo(BaseModel):
     clusters: dict[str, list[str]] = Field(default_factory=dict)
@@ -61,6 +64,23 @@ class NowPlaying(BaseModel):
     updated_at: float = 0
     ended: bool = False  # the queue ran out: nothing left to play
 
+class SkipRecord(BaseModel):
+    """One press of Next on a playing track: taste feedback for this party's ranking."""
+    track_id: str
+    source: str = ""  # "spotify", "youtube" or "" (what the track was playing from)
+    genres: list[str] = Field(default_factory=list)  # kept so the genre penalty survives the track leaving the queue
+    by: str = ""  # who pressed it: "host" (only the host can press Next)
+    at: float = 0
+
+class AuditEntry(BaseModel):
+    """One host action kept in the party's history (today: a veto)."""
+    action: str
+    track_id: str
+    name: str = ""
+    replacement_id: str = ""  # the track the ranking agent put in its place, "" if none was eligible
+    by: str = "host"
+    at: float = 0
+
 class PartySession(BaseModel):
     code: str
     host_id: str
@@ -78,6 +98,13 @@ class PartySession(BaseModel):
     # Track ids played before the current one, oldest first. Previous pops from it,
     # and Next skips anything in it.
     history: list[str] = Field(default_factory=list)
+    # Skips in this party, oldest first; ranking turns them into a small penalty.
+    skips: list[SkipRecord] = Field(default_factory=list)
+    # Track ids the host vetoed: never queued again in this party (Generate, replacements, adds).
+    # A set for the membership checks; at most VETO_MAX (main.py) per party.
+    vetoed: set[str] = Field(default_factory=set)
+    # Host actions, oldest first (vetoes with their replacement).
+    audit_log: list[AuditEntry] = Field(default_factory=list)
     # Secret returned only to the device that created the party. Host-only
     # endpoints (playback, queue generation, Spotify token) require it.
     host_key: str = ""
@@ -86,6 +113,9 @@ class PartySession(BaseModel):
     # Net votes per track, and each voter's current choice ("voter|track" -> -1 or 1).
     votes: dict[str, int] = Field(default_factory=dict)
     vote_choices: dict[str, int] = Field(default_factory=dict)
+    # Joins that arrived with UTM tags, counted per "source|medium|campaign" ("" for a missing tag).
+    # Counts only: nothing links a tag to a guest. Host-only (GET /party/{code}/utm).
+    utm_counts: dict[str, int] = Field(default_factory=dict)
     # Last time anyone polled or changed this party; drives idle expiry.
     last_active_at: float = Field(default_factory=time.time)
 
@@ -93,9 +123,41 @@ class CreatePartyRequest(BaseModel):
     host_id: str = "host-dev"
     theme: str = "balanced party"
 
+UTM_MAX_LEN = 64
+_UTM_SAFE = re.compile(r"^[a-z0-9._-]+$")
+
+
+class UtmTags(BaseModel):
+    """Campaign tags from the link a guest opened. A value that is not a short, safe token
+    (letters, digits, dot, underscore, hyphen; at most 64) is dropped, never an error: a guest
+    cannot fix the link they were sent, so a bad tag must not block the join."""
+    source: str | None = None
+    medium: str | None = None
+    campaign: str | None = None
+
+    @field_validator("source", "medium", "campaign", mode="before")
+    @classmethod
+    def _safe(cls, v):
+        if not isinstance(v, str):
+            return None
+        v = v.strip().lower()
+        return v if len(v) <= UTM_MAX_LEN and _UTM_SAFE.match(v) else None
+
+    def key(self) -> str | None:
+        """'source|medium|campaign' for counting, or None when no tag survived."""
+        tags = (self.source or "", self.medium or "", self.campaign or "")
+        return "|".join(tags) if any(tags) else None
+
+
 class JoinRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     genre: str = Field(max_length=40)
+    utm: UtmTags | None = None
+
+    @field_validator("utm", mode="before")
+    @classmethod
+    def _utm_object_or_absent(cls, v):
+        return v if isinstance(v, dict) else None  # "utm": "x" and the like count as no tags
 
 class JoinDummyRequest(BaseModel):
     dummy_user_id: str
@@ -120,6 +182,9 @@ class NowPlayingRequest(BaseModel):
     started_at: float = 0
 
 
+class VetoRequest(BaseModel):
+    track_id: str = Field(min_length=1, max_length=120)
+
 class PlayRequest(BaseModel):
     track_id: str = Field(min_length=1, max_length=120)
 
@@ -129,6 +194,9 @@ class SkipRequest(BaseModel):
     expected_seq: int | None = None
     repeat: bool = False
     shuffle: bool = False
+    # True when the host pressed Next on a playing track (a skip, recorded as feedback). False for a
+    # track that ended or could not load, which says nothing about taste.
+    skipped: bool = False
 
 class PlaybackRequest(BaseModel):
     seq: int

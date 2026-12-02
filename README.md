@@ -53,9 +53,12 @@ No architecture image existed in the repository before this README; the diagram 
 
 ## How fairness works
 
-1. Rank for the room (`RankingAgent.rank`). Every guest's candidate tracks are pooled, together with the tracks guests added to the queue themselves (so Generate never drops them; they keep their source and their "added by" credit). Each track gets `0.55 x average affinity + 0.30 x coverage + 0.10 x popularity + vote boost`, where affinity per guest is 50% genre overlap, 25% energy closeness, 20% danceability closeness and 5% popularity, coverage is the share of guests with affinity of at least 0.55, and the vote boost is 0.04 per net vote, capped at 5 votes either way.
-2. Spread genres (`FairnessAgent.rerank`). Walk the ranked list and, at each turn, take the best track that shares no genre with the two tracks before it; if none qualifies, take the best one anyway.
-3. Votes. Each joined guest holds one up or down choice per track. A vote moves only that track's score, then the queue is sorted and the same genre rerank runs again.
+1. Rank for the room (`RankingAgent.rank`). Every guest's candidate tracks are pooled, together with the tracks guests added to the queue themselves (they keep their source and their "added by" credit, and compete for their adder's turns in step 2). Each track gets `0.55 x average affinity + 0.30 x coverage + 0.10 x popularity + vote boost - skip penalty`, where affinity per guest is 50% genre overlap, 25% energy closeness, 20% danceability closeness and 5% popularity, coverage is the share of guests with affinity of at least 0.55, and the vote boost is 0.04 per net vote, capped at 5 votes either way.
+2. Fit 20 to 30 tracks (`select_playlist`). Generate Queue aims for `PLAYLIST_SIZE` tracks (default 25; a value outside 20 to 30 is clamped). The track playing now always stays and counts toward it. If the guests' candidates and hand-added tracks are fewer than the size, all of them go in and the best-scored tracks from the rest of the catalog pad the list (marked "picked to fill the playlist"). If there are more, guests take turns in join order (then the host, if the host added tracks); on a turn a guest takes their best-scored remaining hand-added track, or else their best-scored remaining candidate. So every guest gets an even share before anyone gets more: a score-only cut could hand every slot to the guests whose taste overlaps most, and one guest adding 25 tracks by hand still leaves the others their turns. Hand-added tracks that win no turn are left out of that playlist; this is a choice the owner can change (the earlier rule kept every hand-added track and let it crowd out the other guests).
+3. Spread genres (`FairnessAgent.rerank`). Walk the ranked list and, at each turn, take the best track that shares no genre with the two tracks before it; if none qualifies, take the best one anyway.
+4. Votes. Each joined guest holds one up or down choice per track. A vote moves only that track's score, then the queue is sorted and the same genre rerank runs again.
+5. Skips. When the host taps Next on a track that is playing (not paused), the party records a skip (track id, source, who pressed it, time); a track that ends or fails to load is not a skip. The next Generate Queue takes 0.06 off that track per skip (at most 2 counted) and 0.015 off every track that shares its genre (per skipped track in the track's most-skipped genre, at most 4 counted), so the room's taste adapts without skips outweighing it: the most a track can lose is 0.18, less than five votes. Skips belong to one party, are saved with it, and survive a restart (`backend/tests/test_skips.py`).
+6. Host veto. The host taps Veto on a queued track (`POST /party/{code}/veto` with `X-Host-Key`; guests get 403, and the playing track is skipped with Next instead). The track leaves the queue and joins the party's veto list, and the ranking agent puts the best eligible track in the same place right away: scored like Generate Queue over the guests' tracks and the catalog, not already queued, vetoed, played or playing, and preferring one that shares no genre with the two tracks before the slot (the rerank rule). Every veto is written to the party's `audit_log` (track, name, replacement, who, when), saved with the party. A vetoed track never comes back in that party: Generate Queue, later replacements, Add and Play next all leave it out. A party holds at most 200 vetoes; past that a veto is refused with 409 "Veto limit reached", which keeps the party file and the public party view small (`backend/tests/test_veto.py`).
 
 ### Benchmark
 
@@ -76,7 +79,7 @@ All mixes, mean of per-mix means, first 20 plays:
 | current_after_vote | 0.44 | 0.149 | 0.17 | 6.9 | 0.42 | 11.3 | 1.5 | 0.686 |
 | after_vote_sort_only | 0.37 | 0.193 | 0.58 | 12.2 | 0.29 | 10.5 | 6.3 | 0.454 |
 
-`current` is what Generate Queue does. A guest counts as served by a play when their affinity for it is at least 0.55. Latency was measured on one laptop and is only useful for comparing rows.
+`current` is rank plus rerank over every candidate, what Generate Queue did before the 20 to 30 track bound; the benchmark was not re-run for the bound. A guest counts as served by a play when their affinity for it is at least 0.55. Latency was measured on one laptop and is only useful for comparing rows.
 
 What the numbers say:
 
@@ -218,6 +221,10 @@ Interview-critical functions carry a header (`What it does`, `Catch it`, `Card`)
 ## Privacy
 
 Party and host pages are private links: they send `noindex` in both a meta tag and an `X-Robots-Tag` header, so search engines do not list them.
+
+Join QR code. The host page shows a QR code for the join link next to Share Link, with the link also shown as text. The QR is drawn in the browser with `qrcode-generator` (MIT, no dependencies), so the party code is never sent to a QR service or any other third party.
+
+Campaign tags (UTM). If the landing page or a join link is opened with `utm_source`, `utm_medium` or `utm_campaign`, the page keeps those three values in the tab's `sessionStorage` and sends them with the join, and nothing else (no name, no device id). Each value must be a short, safe token: lower-cased, letters, digits, `.`, `_` and `-` only, at most 64 characters; any other value is dropped (the browser and the server apply the same rule), a `utm` that is not an object counts as no tags, and the join still goes through. The server keeps only a count per source, medium and campaign combination on the party (`utm_counts`), never which guest brought which tag, and the count is saved and expires with the party. Only the host can read it: `GET /party/{code}/utm` with `X-Host-Key` returns the number of joins, how many carried tags, and counts by source, by medium, by campaign and per combination. Guests and the public party view never see it. Because a link's author chooses the values, do not put names or other personal data in campaign tags.
 
 ## About the coder
 

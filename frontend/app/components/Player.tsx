@@ -430,7 +430,8 @@ export default function Player({ code, canControl, incoming, hasSpotify, hasQueu
 
   async function next() {
     gesture();
-    await control('next', { expected_seq: npRef.current.seq, repeat, shuffle });
+    // A tap on Next is a skip: the server keeps it as feedback for ranking (a track that ends is not).
+    await control('next', { expected_seq: npRef.current.seq, repeat, shuffle, skipped: true });
   }
 
   async function prev() {

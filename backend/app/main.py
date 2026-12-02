@@ -15,12 +15,13 @@ from app import playback
 from app.agents.fairness_agent import FairnessAgent, reorder_after_vote
 from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key
 from app.agents.profile_agent import ProfileAgent
-from app.agents.ranking_agent import RankingAgent
+from app.agents.ranking_agent import RankingAgent, best_replacement, playlist_target, select_playlist
 from app.agents.voting_agent import VotingAgent, vote_boost
 from app.config import settings
-from app.data import AVAILABLE_GENRES, GENRE_DEFAULTS, PARTIES, tracks_for_genre
+from app.data import AVAILABLE_GENRES, GENRE_DEFAULTS, PARTIES, TRACK_CATALOG, tracks_for_genre
 from app.ml.features import cluster_guests, user_similarity_matrix
 from app.models.schemas import (
+    AuditEntry,
     ClusterInfo,
     CreatePartyRequest,
     JoinRequest,
@@ -31,9 +32,11 @@ from app.models.schemas import (
     PlayRequest,
     QueueItem,
     SearchRequest,
+    SkipRecord,
     SkipRequest,
     Track,
     UserProfile,
+    VetoRequest,
     VoteRequest,
 )
 from app.persistence import STATE_LOCK, RoomStore, mutates
@@ -90,7 +93,7 @@ def _code(n=6):
 # only grants guest actions. Host-only actions need the host key that
 # /party/create returns to the creating device. Guest votes and additions
 # need the user key that /join returns.
-SECRET_FIELDS = {"spotify_token", "spotify_refresh", "host_key", "member_keys", "vote_choices"}
+SECRET_FIELDS = {"spotify_token", "spotify_refresh", "host_key", "member_keys", "vote_choices", "utm_counts"}
 
 def _party(code: str) -> PartySession:
     p = PARTIES.get(code)
@@ -219,8 +222,31 @@ def join(code: str, req: JoinRequest):
     u = profile_agent.normalize_dummy_user(u)
     p.members.append(u)
     p.member_keys[user_key] = uid
+    # STEP: count the join's UTM tags, if any; only the count is kept, nothing ties it to this guest
+    utm_key = req.utm.key() if req.utm else None
+    if utm_key:
+        p.utm_counts[utm_key] = p.utm_counts.get(utm_key, 0) + 1
     # RETURN: the public id plus the secret key this device sends on votes and additions
     return {"user_id":uid, "user_key":user_key, "members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members]}
+
+@app.get("/party/{code}/utm")
+def utm_counts(code: str, x_host_key: str | None = Header(None)):
+    """Host only: how many joins came from each campaign tag. Aggregated counts, no guest data."""
+    with STATE_LOCK:
+        p = _party(code)
+        _require_host(p, x_host_key)
+        counts = dict(p.utm_counts)
+        joins = len(p.members)
+    by: dict[str, dict[str, int]] = {"source": {}, "medium": {}, "campaign": {}}
+    combos = []
+    for key, n in sorted(counts.items()):
+        source, medium, campaign = key.split("|")
+        combos.append({"source": source, "medium": medium, "campaign": campaign, "joins": n})
+        for field, value in (("source", source), ("medium", medium), ("campaign", campaign)):
+            if value:
+                by[field][value] = by[field].get(value, 0) + n
+    return {"joins": joins, "tagged_joins": sum(counts.values()), "by_source": by["source"],
+            "by_medium": by["medium"], "by_campaign": by["campaign"], "combos": combos}
 
 # ── Generate Queue ────────────────────────────────
 ADDED_REASONS = ("added by ", "queued by ")  # reasons add-track and queue-next write
@@ -234,14 +260,31 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
 
         votes = voting_agent.get_votes(p)
         # Tracks guests added by hand are not in anyone's candidate pool: rank them with the rest
-        # instead of dropping them, and keep their source and "added by" credit.
+        # and keep their source and "added by" credit; they then compete for their adder's turns. A catalog track
+        # with no credit was padding from an earlier Generate: it competes again like any candidate.
         pool = {t.id for u in p.members for t in u.candidate_tracks}
-        added = {q.track.id: q for q in p.queue if q.track.id not in pool}
-        p.queue = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()])
-        for item in p.queue:
+        added = {q.track.id: q for q in p.queue if q.track.id not in pool
+                 and (q.track.id not in TRACK_CATALOG or any(r.startswith(ADDED_REASONS) for r in q.reasons))}
+        # The catalog is the padding source when guests bring fewer tracks than the playlist size.
+        padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool and tid not in added]
+        ranked = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()] + padding,
+                                    skips=p.skips)
+        ranked = [q for q in ranked if q.track.id not in p.vetoed]  # a vetoed track never comes back
+        names = {m.display_name: m.id for m in p.members}
+        owners: dict[str, str] = {}
+        for item in ranked:
             if item.track.id in added:
-                credit = [r for r in added[item.track.id].reasons if r.startswith(ADDED_REASONS)]
+                old = added[item.track.id]
+                credit = [r for r in old.reasons if r.startswith(ADDED_REASONS)]
                 item.reasons = credit + item.reasons
+                item.added_by = old.added_by
+                # Older saves have no added_by: find the guest by the name in the credit.
+                name = credit[0].split(" by ", 1)[1] if credit else ""
+                owners[item.track.id] = old.added_by or ("host" if name == "Host" else names.get(name, name))
+        # 20 to 30 tracks (default 25): the playing track stays; hand-added tracks take their adder's
+        # turns; pad or trim fairly
+        keep = {p.now_playing.track_id} if p.now_playing.track_id else set()
+        p.queue = select_playlist(ranked, p.members, keep, playlist_target(settings.playlist_size), owners)
         p.queue = fairness_agent.rerank(p.queue)
 
         cr = cluster_guests(p.members)
@@ -327,14 +370,50 @@ def vote(code: str, req: VoteRequest, x_host_key: str | None = Header(None), x_u
 def add_track(code: str, track: Track, added_by: str = Query("", max_length=40),
               x_host_key: str | None = Header(None), x_user_key: str | None = Header(None)):
     p = _party(code)
-    _, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
+    voter, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
     if any(q.track.id == track.id for q in p.queue):
         return {"added":False,"reason":"duplicate"}
+    if track.id in p.vetoed:
+        return {"added":False,"reason":"vetoed"}
     if len(p.queue) >= settings.max_queue:
         raise HTTPException(400, f"Queue is full ({settings.max_queue} tracks max)")
     reason = f"added by {who}"
-    p.queue.append(QueueItem(track=track, score=0.5, reasons=[reason], votes=0, matched_users=[]))
+    p.queue.append(QueueItem(track=track, score=0.5, reasons=[reason], votes=0, matched_users=[], added_by=voter))
     return {"added":True,"queue_length":len(p.queue)}
+
+# ── Veto ──────────────────────────────────────────
+VETO_REASON = "replaces a vetoed track"
+AUDIT_MAX = 500  # per party; the oldest entries drop off first (the veto list itself is never trimmed)
+VETO_MAX = 200  # per party; past it a veto is refused, so a vetoed track still never comes back
+
+@app.post("/party/{code}/veto")
+@mutates(_store, PARTIES)
+def veto(code: str, req: VetoRequest, x_host_key: str | None = Header(None)):
+    """Host only: take a queued track out for good and put the best eligible track in its place."""
+    p = _party(code)
+    _require_host(p, x_host_key)
+    idx = next((i for i, q in enumerate(p.queue) if q.track.id == req.track_id), None)
+    if idx is None: raise HTTPException(404, "Track is not in the queue")
+    if req.track_id == p.now_playing.track_id:
+        raise HTTPException(409, "This track is playing: press Next to skip it")
+    if len(p.vetoed) >= VETO_MAX:
+        raise HTTPException(409, f"Veto limit reached ({VETO_MAX} per party)")
+    removed = p.queue.pop(idx)
+    p.vetoed.add(req.track_id)
+    # Same candidates as Generate Queue: every guest's tracks plus the catalog, scored for the room.
+    pool = {t.id for u in p.members for t in u.candidate_tracks}
+    padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool]
+    ranked = ranking_agent.rank(p.members, votes=voting_agent.get_votes(p), extra=padding, skips=p.skips)
+    # Not queued, not vetoed, not played already, not playing now.
+    exclude = {q.track.id for q in p.queue} | p.vetoed | set(p.history) | {p.now_playing.track_id}
+    item = best_replacement(ranked, exclude, p.queue[max(idx - 2, 0):idx])
+    if item is not None:
+        item.reasons = item.reasons + [VETO_REASON]
+        p.queue.insert(idx, item)
+    p.audit_log.append(AuditEntry(action="veto", track_id=req.track_id, name=removed.track.name,
+                                  replacement_id=item.track.id if item else "", by="host", at=time.time()))
+    del p.audit_log[:-AUDIT_MAX]
+    return {"removed": req.track_id, "replacement": _qi(item) if item else None, "queue": [_qi(q) for q in p.queue]}
 
 # ── Now Playing ───────────────────────────────────
 # The server's now_playing is the one source of truth for what the room plays.
@@ -388,6 +467,14 @@ async def _choose(p: PartySession, candidates: list[QueueItem], has_spotify: boo
             return item, src
     return None
 
+def _gone(p: PartySession, choice: tuple[QueueItem, str] | None) -> bool:
+    """The chosen track left the queue or was vetoed while the lock was released for the source
+    lookup (call under STATE_LOCK). Then the press does nothing, so a vetoed track never starts."""
+    if choice is None:
+        return False
+    tid = choice[0].track.id
+    return tid in p.vetoed or playback.find(p.queue, tid) is None
+
 async def _commit(p: PartySession, body: dict) -> dict:
     """Save a player change. The caller stamps last_active_at in the same critical section as the
     change, so an expiry between that section and this save cannot drop the party."""
@@ -408,6 +495,8 @@ async def play_track(code: str, req: PlayRequest, x_host_key: str | None = Heade
     if choice is None:
         raise HTTPException(409, "No playable source for this track: connect Spotify, or add it from a YouTube result")
     with STATE_LOCK:
+        if _gone(p, choice):
+            return _np_reply(p, False)
         playback.set_track(p, *choice, push_current=True)
         p.last_active_at = time.time()
         body = _np_reply(p, True)
@@ -441,9 +530,12 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
         choice = await _choose(p, again, has_spotify)
         wrapped = choice is not None
     with STATE_LOCK:
-        # DECISION: someone else changed the track while we searched
-        if p.now_playing.seq != seq:
+        # DECISION: someone else changed the track, or vetoed the chosen one, while we searched
+        if p.now_playing.seq != seq or _gone(p, choice):
             return _np_reply(p, False)
+        # STEP: a Next press on a playing track is a skip: keep it as feedback for ranking
+        if req.skipped:
+            _record_skip(p, "host")
         if choice is None:
             # RETURN: queue finished; the room shows it ended
             playback.end_queue(p)
@@ -454,6 +546,20 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
         p.last_active_at = time.time()
         body = _np_reply(p, True)
     return await _commit(p, body)
+
+SKIPS_MAX = 500  # per party; the oldest skips drop off first
+
+
+def _record_skip(p: PartySession, by: str) -> None:
+    """Record a skip of the current track (call under STATE_LOCK, before the track changes)."""
+    np = p.now_playing
+    if not np.track_id or np.ended or not np.is_playing:
+        return  # nothing was playing (stopped, ended or paused), so nothing was skipped
+    item = playback.find(p.queue, np.track_id)
+    genres = list(item.track.genres) if item else []
+    p.skips.append(SkipRecord(track_id=np.track_id, source=np.source, genres=genres, by=by, at=time.time()))
+    del p.skips[:-SKIPS_MAX]
+
 
 @app.post("/party/{code}/prev")
 async def play_prev(code: str, req: SkipRequest, x_host_key: str | None = Header(None)):
@@ -468,7 +574,7 @@ async def play_prev(code: str, req: SkipRequest, x_host_key: str | None = Header
         p.last_active_at = time.time()  # before the search: an expiry while it runs must not drop the party
     choice = await _choose(p, candidates, has_spotify)
     with STATE_LOCK:
-        if p.now_playing.seq != seq:
+        if p.now_playing.seq != seq or _gone(p, choice):
             return _np_reply(p, False)
         if choice:
             playback.drop_history_from(p, choice[0].track.id)
@@ -522,14 +628,16 @@ def stop_playing(code: str, x_host_key: str | None = Header(None)):
 def queue_next(code: str, track: Track, added_by: str = Query("", max_length=40),
                x_host_key: str | None = Header(None), x_user_key: str | None = Header(None)):
     p = _party(code)
-    _, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
+    voter, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
     # Don't add duplicates
     if any(q.track.id == track.id for q in p.queue):
         return {"added": False, "reason": "duplicate"}
+    if track.id in p.vetoed:
+        return {"added": False, "reason": "vetoed"}
     if len(p.queue) >= settings.max_queue:
         raise HTTPException(400, f"Queue is full ({settings.max_queue} tracks max)")
     reason = f"queued by {who}"
-    item = QueueItem(track=track, score=0.99, reasons=[reason], votes=0, matched_users=[])
+    item = QueueItem(track=track, score=0.99, reasons=[reason], votes=0, matched_users=[], added_by=voter)
     # Find currently playing track and insert after it
     np_idx = -1
     for i, q in enumerate(p.queue):

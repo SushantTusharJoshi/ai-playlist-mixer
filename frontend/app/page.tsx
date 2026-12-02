@@ -1,8 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, saveHostKey } from '../lib/api';
 import { errorMessage } from '../lib/errors';
+import { rememberUtm } from '../lib/utm';
 import { NoteMark } from './components/Icons';
 
 export default function Home() {
@@ -10,6 +11,7 @@ export default function Home() {
   const [joinCode, setJoinCode] = useState('');
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState('');
+  useEffect(() => { rememberUtm(window.location.search); }, []);  // campaign tags travel to the join page
 
   async function create() {
     setCreating(true);

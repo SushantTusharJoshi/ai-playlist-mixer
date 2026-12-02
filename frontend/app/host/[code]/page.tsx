@@ -3,6 +3,9 @@ import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api, hostHeaders, loadHostKey } from '@/lib/api';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
+import JoinQr from '@/app/components/JoinQr';
+import { joinUrl } from '@/lib/join-qr';
+import { vetoErrorMessage } from '@/lib/errors';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
@@ -14,6 +17,9 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const [summary, setSummary] = useState('');
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [origin, setOrigin] = useState('');  // set after mount: the server render has no window
+  const [showQr, setShowQr] = useState(true);
+  const [vetoMsg, setVetoMsg] = useState('');
   const [hasSpotify, setHasSpotify] = useState(false);
   const [canResolve, setCanResolve] = useState(false);
   const [sq, setSq] = useState('');
@@ -50,6 +56,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
 
   useEffect(() => { poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
   useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
+  useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
 
   function onSearch(val: string) { setSq(val); if (searchTimer.current) clearTimeout(searchTimer.current); if (!val.trim()) { setResults([]); setShowDrop(false); return; } searchTimer.current = setTimeout(async () => { try { const d = await api('/search', { method: 'POST', body: JSON.stringify({ query: val.trim(), limit: 10 }) }); setResults(d.results || []); setSrc(d.source || ''); setShowDrop(true); } catch {} }, 300); }
@@ -60,6 +67,8 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   async function queueNext(t: any) { try { const d = await api(`/party/${code}/queue-next`, { method: 'POST', headers: hostHeaders(code), body: trackBody(t) }); if (d.added) { setAdded(p => new Set(p).add(t.id)); poll(); } } catch {} }
   async function connectSpotify() { try { const d = await api(`/party/${code}/spotify/login-url`, { method: 'POST', headers: hostHeaders(code) }); if (d.url) window.location.href = d.url; } catch { alert('Only the device that created this party can connect Spotify'); } }
   async function genQueue() { setGenerating(true); try { const d = await api(`/party/${code}/generate-queue`, { method: 'POST', headers: hostHeaders(code) }); if (d.queue) setQueue(d.queue); if (d.members) setMembers(d.members); if (d.ai_summary) setSummary(d.ai_summary); setCooldown(30); const t = setInterval(() => setCooldown(c => { if (c <= 1) { clearInterval(t); return 0; } return c - 1; }), 1000); } catch { alert('Add guests first'); } setGenerating(false); }
+  // A veto is permanent for this party, so it asks first. The server puts the best eligible track in its place.
+  async function veto(tid: string, name: string) { if (!window.confirm(`Veto "${name}"? It will not come back in this party.`)) return; setVetoMsg(''); try { const d = await api(`/party/${code}/veto`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid }) }); if (d.queue) setQueue(d.queue); } catch (e) { setVetoMsg(vetoErrorMessage(e)); setTimeout(() => setVetoMsg(''), 6000); } }
   async function vote(tid: string, v: number) { try { const d = await api(`/party/${code}/vote`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid, value: v }) }); if (d.queue) setQueue(d.queue); } catch {} }
 
   const displayQ = sortBy === 'votes' ? [...queue].sort((a, b) => b.votes - a.votes) : queue;
@@ -75,10 +84,13 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
           {isHost === false && <span style={{ fontSize: 12, color: 'var(--tx2)' }}>Host controls work only on the device that created this party</span>}
           {!hasSpotify && isHost && <button className="btn btn-spotify" onClick={connectSpotify}>Connect Spotify</button>}
           {hasSpotify && <span style={{ padding: '6px 12px', background: 'var(--gnd)', color: 'var(--gn)', borderRadius: 6, fontSize: 12, fontWeight: 600 }}>Spotify connected</span>}
-          <button className="btn btn-sm btn-secondary" onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/party/${code}`); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? 'Copied!' : 'Share Link'}</button>
+          <button className="btn btn-sm btn-secondary" onClick={() => { navigator.clipboard.writeText(joinUrl(window.location.origin, code)); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? 'Copied!' : 'Share Link'}</button>
+          <button className="btn btn-sm btn-secondary" onClick={() => setShowQr(v => !v)} aria-expanded={showQr} aria-controls="join-qr">{showQr ? 'Hide QR' : 'Show QR'}</button>
           <button className="btn btn-sm btn-primary" onClick={genQueue} disabled={generating || members.length === 0 || cooldown > 0}>{generating ? 'Generating...' : cooldown > 0 ? `Wait ${cooldown}s` : 'Generate Queue'}</button>
         </div>
       </div>
+
+      {showQr && origin && <div className="card" id="join-qr"><div className="card-title">Join with a QR code</div><JoinQr url={joinUrl(origin, code)} code={code} /></div>}
 
       <div className="card"><div className="card-title">Listeners ({members.length})</div>
         {members.length === 0 ? <p style={{ color: 'var(--tx2)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
@@ -109,6 +121,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
             <button className="btn btn-sm" onClick={() => setSortBy('votes')} style={{ borderRadius: '0 8px 8px 0', background: sortBy === 'votes' ? 'var(--ac)' : 'var(--bg3)', color: sortBy === 'votes' ? '#fff' : 'var(--tx2)', border: '1px solid var(--bdr)', borderLeft: 'none' }}>Votes</button>
           </div>
         </div>
+        {vetoMsg && <p role="alert" style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--tx)' }}>{vetoMsg}</p>}
         <div className="card" style={{ padding: '8px 0' }}>{displayQ.map((item: any, idx: number) => {
           const isPlaying = item.track_id === npId;
           const isYT = !!item.youtube_id;
@@ -132,6 +145,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
                 </div>
               </div>
               {isHost && playAs && <button className="btn btn-sm btn-secondary" onClick={() => player.current?.play(item.track_id)} title={playAs === 'match' ? 'Find this track and play it' : 'Play now'} aria-label={`Play ${item.name}`} style={{ padding: '4px 10px', fontSize: 14 }}><PlayIcon size={14} /></button>}
+              {isHost && !isPlaying && <button className="btn btn-sm btn-secondary" onClick={() => veto(item.track_id, item.name)} title="Remove for good; the best other track takes its place" aria-label={`Veto ${item.name}`} style={{ padding: '4px 10px', fontSize: 12 }}>Veto</button>}
               <span className="track-score">{item.score?.toFixed(3)}</span>
               <div className="track-votes">
                 <button className="btn-vote up" onClick={() => vote(item.track_id, 1)}>▲</button>

@@ -1,8 +1,9 @@
 from collections import defaultdict
 
+from app.agents.voting_agent import skip_penalty
 from app.agents.voting_agent import vote_boost as clamped_vote_boost
 from app.ml.features import user_track_affinity
-from app.models.schemas import QueueItem, Track, UserProfile
+from app.models.schemas import QueueItem, SkipRecord, Track, UserProfile
 
 
 class RankingAgent:
@@ -28,8 +29,9 @@ class RankingAgent:
     # Catch it: "How do you rank songs for a group instead of one listener?"
     # Card: docs/cards/ranking-score.md
     def rank(self, users: list[UserProfile], votes: dict[str, int] | None = None,
-             extra: list[Track] | None = None) -> list[QueueItem]:
+             extra: list[Track] | None = None, skips: list[SkipRecord] | None = None) -> list[QueueItem]:
         votes = votes or defaultdict(int)
+        skips = skips or []
         # STEP: pool every guest's candidate tracks plus tracks added to the queue by hand, de-duplicated by id
         candidates = self.build_candidate_pool(users, extra)
         queue: list[QueueItem] = []
@@ -42,9 +44,11 @@ class RankingAgent:
             avg_affinity = sum(affinities.values()) / max(len(affinities), 1)
             coverage = len(matched_users) / max(len(users), 1)
             vote_boost = clamped_vote_boost(votes.get(track.id, 0))
+            # STEP: this party's skips cost the track a little, and its genres less
+            penalty = skip_penalty(track, skips)
 
-            # STEP: blend average affinity, coverage, popularity and the clamped vote boost
-            score = 0.55 * avg_affinity + 0.30 * coverage + 0.10 * track.popularity + vote_boost
+            # STEP: blend average affinity, coverage, popularity, the clamped vote boost and the skip penalty
+            score = 0.55 * avg_affinity + 0.30 * coverage + 0.10 * track.popularity + vote_boost - penalty
 
             reasons = []
             if coverage >= 0.5:
@@ -66,3 +70,81 @@ class RankingAgent:
 
         # RETURN: best score first (the genre rerank runs after this)
         return sorted(queue, key=lambda x: x.score, reverse=True)
+
+
+def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[QueueItem]) -> QueueItem | None:
+    """The best-scored track not in `exclude`, preferring one that shares no genre with `before`
+    (the tracks just ahead of the empty slot), the same rule as the genre rerank. None if nothing is eligible."""
+    eligible = [q for q in ranked if q.track.id not in exclude]
+    if not eligible:
+        return None
+    recent = {g.lower() for q in before for g in q.track.genres}
+    return next((q for q in eligible if not {g.lower() for g in q.track.genres} & recent), eligible[0])
+
+
+PLAYLIST_MIN, PLAYLIST_MAX = 20, 30
+PADDED_REASON = "picked to fill the playlist"
+
+
+def playlist_target(size: int) -> int:
+    """The configured playlist size, kept between 20 and 30 tracks."""
+    return min(max(size, PLAYLIST_MIN), PLAYLIST_MAX)
+
+
+def select_playlist(ranked: list[QueueItem], users: list[UserProfile], keep: set[str],
+                    target: int, added: dict[str, str] | None = None) -> list[QueueItem]:
+    """Choose `target` tracks from `ranked` (best score first), returned best score first.
+
+    - Tracks in `keep` (now playing) always stay and count toward the target.
+    - `added` maps hand-added track ids to who added them (a guest id, "host", or a name).
+    - Few: every guest-provided and hand-added track goes in, then the best-scored other
+      candidates pad it.
+    - Many: guests take turns (join order, then the host and anyone else who added tracks).
+      On a turn a guest takes their best-scored remaining hand-added track, or else their
+      best-scored remaining own candidate, so every guest gets an even share before anyone
+      gets more, and hand-adding many tracks cannot crowd the others out. Hand-added tracks
+      that did not win a turn are left out of this playlist (a choice the owner can change).
+    """
+    added = added or {}
+    # STEP: the tracks that always stay
+    chosen = [q for q in ranked if q.track.id in keep]
+    taken = {q.track.id for q in chosen}
+    slots = target - len(chosen)
+    if slots <= 0:
+        return chosen
+    provided = {t.id for u in users for t in u.candidate_tracks}
+    pool = [q for q in ranked if (q.track.id in provided or q.track.id in added) and q.track.id not in taken]
+    # DECISION: guests gave few tracks, so take them all and pad with the best of the rest
+    if len(pool) <= slots:
+        padding = [q for q in ranked
+                   if q.track.id not in provided and q.track.id not in added and q.track.id not in taken]
+        padding = padding[:slots - len(pool)]
+        for q in padding:
+            q.reasons = q.reasons + [PADDED_REASON]
+        picked = pool + padding
+    else:
+        # LOOP: guests gave many, so take turns: each guest's best remaining hand-added track, else own track
+        order = {q.track.id: i for i, q in enumerate(pool)}
+
+        def best_first(ids) -> list[str]:
+            return sorted((i for i in ids if i in order), key=order.__getitem__)
+
+        def hand_added(owner: str) -> list[str]:
+            return best_first(tid for tid, who in added.items() if who == owner)
+
+        guest_ids = {u.id for u in users}
+        others = list(dict.fromkeys(added[q.track.id] for q in pool
+                                    if q.track.id in added and added[q.track.id] not in guest_ids))
+        own = [hand_added(u.id) + best_first(t.id for t in u.candidate_tracks) for u in users]
+        own += [hand_added(who) for who in others]
+        picked_ids: list[str] = []
+        while len(picked_ids) < slots and any(own):
+            for mine in own:
+                while mine and mine[0] in taken:
+                    mine.pop(0)
+                if mine and len(picked_ids) < slots:
+                    taken.add(mine[0])
+                    picked_ids.append(mine.pop(0))
+        picked = [pool[order[i]] for i in picked_ids]
+    # RETURN: best score first, so the genre rerank sees the same order as before
+    return sorted(chosen + picked, key=lambda x: x.score, reverse=True)

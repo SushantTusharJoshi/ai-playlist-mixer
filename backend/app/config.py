@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     max_parties: int = 400
     max_queue: int = 200
     youtube_calls_per_minute: int = 30
+    # Tracks Generate Queue aims for. Kept between 20 and 30 (the proposal's MVP scope): a value
+    # outside that range is clamped. Hand-added tracks count toward it and are never dropped.
+    playlist_size: int = 25
     # Room state file. Production mounts a Railway volume and points this at it.
     # Set to an empty string to turn persistence off.
     room_state_path: str = "data/rooms.json"
