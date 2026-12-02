@@ -46,7 +46,7 @@ def test_other_models_send_no_reasoning_param():
 def test_falls_back_when_call_fails():
     agent = _agent("openai/gpt-oss-120b")
     agent.client.chat.completions.create.side_effect = RuntimeError("model_decommissioned")
-    assert asyncio.run(agent.summarize_party_taste([], [])).startswith("Party of 0 guests")
+    assert asyncio.run(agent.summarize_party_taste([], [])) == "No guests yet. Share the code, then Generate Queue."
 
 
 def test_guest_names_are_fenced_and_flattened():
@@ -71,7 +71,7 @@ def test_model_reply_with_markup_gets_the_template():
     """Markup in a reply means the model copied it from somewhere (a guest name): show the template, not a cleaned copy."""
     agent = _agent("llama-3.1-8b-instant")
     agent.client.chat.completions.create.return_value = _reply("<img src=x onerror=alert(1)>Nice party.")
-    assert asyncio.run(agent.summarize_party_taste([], [])).startswith("Party of 0 guests")
+    assert asyncio.run(agent.summarize_party_taste([], [])) == "No guests yet. Share the code, then Generate Queue."
     assert agent.last_rejection == "html"
 
 

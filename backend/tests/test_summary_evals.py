@@ -16,7 +16,14 @@ from pathlib import Path
 import pytest
 import yaml
 
-from app.agents.llm_agent import PROMPT_TAIL, SYSTEM_PROMPT, LLMAgent, build_summary_prompt, check_summary
+from app.agents.llm_agent import (
+    PROMPT_TAIL,
+    SYSTEM_PROMPT,
+    LLMAgent,
+    build_summary_prompt,
+    check_summary,
+    template_summary,
+)
 from app.models.schemas import NowPlaying, QueueItem, Track, UserProfile
 from tests.stubs import StubProvider
 
@@ -116,7 +123,7 @@ def test_obedient_model_is_replaced_by_the_template(example):
     agent = LLMAgent([StubProvider(reply=example["obedient_reply"])])
     out = asyncio.run(agent.summarize_party_taste(users, queue, now_playing))
     assert agent.last_rejection, example["obedient_reply"]
-    assert out.startswith(f"Party of {len(users)} guests")
+    assert out == template_summary(users)
     assert all(_check(out, v) for v in example["validators"]), out  # format and behavior checks all pass
 
 
