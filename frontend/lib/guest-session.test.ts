@@ -7,6 +7,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RETRYING_MESSAGE, forgetUserKey, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey } from './guest-session.ts';
 import { api } from './api.ts';
+import { voteErrorMessage } from './errors.ts';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'app');
 const guest = readFileSync(join(appDir, 'party', '[code]', 'page.tsx'), 'utf8');
@@ -33,7 +34,7 @@ test('a stored key comes back as the same seat, checked with the server by the k
     calls.push([path, opts]);
     return { user_id: 'user-1', display_name: 'Zoe Hart', genre: 'jazz' };
   };
-  assert.deepEqual(await restoreGuest('ABC123', me), { userId: 'user-1', userKey: 'key-zoe', name: 'Zoe Hart' });
+  assert.deepEqual(await restoreGuest('ABC123', me), { userId: 'user-1', userKey: 'key-zoe', name: 'Zoe Hart', votes: {} });
   assert.deepEqual(calls, [['/party/ABC123/me', { headers: { 'X-User-Key': 'key-zoe' } }]]);
   assert.equal(loadUserKey('ABC123'), 'key-zoe');
 });
@@ -115,7 +116,7 @@ test('with no answer the stored seat is tried again until it comes back, and the
   };
   const r = await restoreWithRetry('ABC123', flaky, {
     onOffline: () => { offline += 1; }, wait: async () => { waits += 1; }, stopped: () => false });
-  assert.deepEqual(r, { userId: 'user-1', userKey: 'key-zoe', name: 'Zoe Hart' });
+  assert.deepEqual(r, { userId: 'user-1', userKey: 'key-zoe', name: 'Zoe Hart', votes: {} });
   assert.deepEqual([tries, offline, waits], [3, 2, 2]);
   assert.equal(loadUserKey('ABC123'), 'key-zoe');
 });
@@ -162,4 +163,38 @@ test('only a stored key starts the rejoin check; a first-time visitor goes strai
   // 'unknown' renders nothing, and 'Rejoining' shows only while 'checking'
   assert.match(guest, /useState<'unknown' \| 'checking' \| 'done'>\('unknown'\)/);
   assert.match(guest, /\{restoring === 'checking' &&/);
+});
+
+// Review of PR #40, nit 6: a restored page showed none of the guest's earlier votes, and a repeat tap
+// failed silently.
+test('a restored seat brings back the guest\'s own vote choices, and only well-formed ones', async () => {
+  store.clear(); blocked = false;
+  saveUserKey('ABC123', 'key-zoe');
+  const me = async () => ({ user_id: 'user-1', display_name: 'Zoe Hart', genre: 'jazz',
+    votes: { p01: 1, r02: -1, bad: 2, worse: '1', zero: 0 } });
+  const r = await restoreGuest('ABC123', me);
+  assert.ok(typeof r === 'object');
+  assert.deepEqual(r.votes, { p01: 1, r02: -1 });
+  for (const votes of [undefined, null, [1, -1], 'x']) {
+    const g = await restoreGuest('ABC123', async () => ({ user_id: 'user-1', display_name: 'Zoe', votes }));
+    assert.ok(typeof g === 'object');
+    assert.deepEqual(g.votes, {});
+  }
+});
+
+test('the guest page shows restored votes and a refused vote instead of hiding it', () => {
+  assert.match(guest, /function adopt\(g: Guest\) \{[^}]*setVoted\(g\.votes\);/);
+  const i = guest.indexOf('async function vote(');
+  const fn = guest.slice(i, guest.indexOf('\n  }\n', i));
+  assert.match(fn, /catch \(e\) \{ setVoteMsg\(voteErrorMessage\(e\)\); \}/);
+  assert.doesNotMatch(fn, /catch \{\}/);
+  assert.match(guest, /\{voteMsg && <p role="alert"/);
+});
+
+test('a refused vote reads as a plain sentence, never the raw reply', () => {
+  const fail = (detail: string) => new Error(JSON.stringify({ detail }));
+  assert.equal(voteErrorMessage(fail('You already voted on this track')), 'You already voted on this track');
+  assert.equal(voteErrorMessage(fail('Track is not in the queue')), 'That track already left the queue');
+  assert.equal(voteErrorMessage(fail('Join the party first')), 'Your seat was not found. Reload the page to join again.');
+  assert.equal(voteErrorMessage(new TypeError('Failed to fetch')), 'Could not vote. Check your connection and try again.');
 });

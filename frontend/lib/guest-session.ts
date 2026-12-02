@@ -5,7 +5,9 @@
 // looks a guest up by name. If storage is blocked (private mode, site data off) nothing breaks:
 // the key then lives only in the open page, as it did before, and a reload asks to join again.
 
-export type Guest = { userId: string; userKey: string; name: string };
+// `votes` is this guest's own current choice per track (1 or -1), as the server has it, so a restored
+// page shows the arrows the guest already pressed.
+export type Guest = { userId: string; userKey: string; name: string; votes: Record<string, number> };
 type Call = (path: string, opts?: RequestInit) => Promise<any>;
 
 function keyName(code: string) { return `user-key:${code}`; }
@@ -19,6 +21,15 @@ export function forgetUserKey(code: string) {
   try { localStorage.removeItem(keyName(code)); } catch {}
 }
 
+// Only well-formed choices are kept: a track id and 1 or -1.
+function ownVotes(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [track, v] of Object.entries(raw as Record<string, unknown>)) if (v === 1 || v === -1) out[track] = v;
+  }
+  return out;
+}
+
 // The stored seat for this party, checked with the server.
 //   a Guest    the server knows the key: same member, same seat, nothing new is added
 //   'none'     no key stored, or the server answered 401 (unknown key) or 404 (party gone): the key is dropped
@@ -29,7 +40,7 @@ export async function restoreGuest(code: string, call: Call): Promise<Guest | 'n
   try {
     const d = await call(`/party/${code}/me`, { headers: { 'X-User-Key': userKey } });
     if (typeof d?.user_id !== 'string' || !d.user_id) return 'offline';
-    return { userId: d.user_id, userKey, name: typeof d.display_name === 'string' ? d.display_name : '' };
+    return { userId: d.user_id, userKey, name: typeof d.display_name === 'string' ? d.display_name : '', votes: ownVotes(d.votes) };
   } catch (e: any) {
     if (e?.status === 401 || e?.status === 404) { forgetUserKey(code); return 'none'; }
     return 'offline';

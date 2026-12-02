@@ -242,13 +242,16 @@ def join(code: str, req: JoinRequest):
 # Only the key counts, never the name, and it is the same seat: nothing is added, so a full party lets it back in.
 @app.get("/party/{code}/me")
 def me(code: str, x_user_key: str | None = Header(None)):
-    """The caller's own member record, found by the user key alone; 401 for no key or an unknown one."""
+    """The caller's own member record and own vote choices, found by the user key alone; 401 for no key
+    or an unknown one. Other voters' choices are never in it."""
     with STATE_LOCK:
         p = _party(code)
         uid = p.member_keys.get(x_user_key or "")
         m = next((m for m in p.members if m.id == uid), None) if uid else None
         if m is None: raise HTTPException(401, "Join the party first")
-        return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre}
+        own = f"{m.id}|"  # vote_choices keys are "voter|track"
+        votes = {k[len(own):]: v for k, v in p.vote_choices.items() if k.startswith(own)}
+        return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre, "votes": votes}
 
 @app.get("/party/{code}/utm")
 def utm_counts(code: str, x_host_key: str | None = Header(None)):

@@ -3,7 +3,7 @@ import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
 import { RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
-import { joinErrorMessage } from '../../../lib/errors';
+import { joinErrorMessage, voteErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
@@ -32,6 +32,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [restoring, setRestoring] = useState<'unknown' | 'checking' | 'done'>('unknown');
   const [restoreMsg, setRestoreMsg] = useState('');
   const [voted, setVoted] = useState<Record<string, number>>({});
+  const [voteMsg, setVoteMsg] = useState('');
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [showDrop, setShowDrop] = useState(false);
@@ -82,7 +83,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, []);
 
-  function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); }
+  function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); setVoted(g.votes); }
 
   async function joinParty() {
     if (!userName.trim()) return;
@@ -104,9 +105,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     if (voted[tid] === v) return;
     try {
       const d = await api(`/party/${code}/vote`, { method: 'POST', headers: { 'X-User-Key': userKey }, body: JSON.stringify({ track_id: tid, value: v }) });
-      setVoted(p => ({ ...p, [tid]: v }));
+      setVoted(p => ({ ...p, [tid]: v })); setVoteMsg('');
       if (d.queue) setQueue(d.queue);
-    } catch {}
+    } catch (e) { setVoteMsg(voteErrorMessage(e)); }
   }
 
   function onSearch(val: string) {
@@ -249,6 +250,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       )}
 
       {summary && <div className="summary-box">{summary}</div>}
+
+      {voteMsg && <p role="alert" style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{voteMsg}</p>}
 
       {/* Full Queue */}
       {queue.length > 0 ? (

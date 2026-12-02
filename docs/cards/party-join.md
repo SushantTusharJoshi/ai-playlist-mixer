@@ -28,7 +28,7 @@ flowchart TD
 - Names are capped at 40 characters and flattened to one line.
 - Genre is optional, as the join page says: an empty, null or missing genre joins with no candidates of their own (it used to be 400 or 422). A genre not on the list is still 400 (`backend/tests/test_join_genre.py`).
 - The 9-guest check runs under `STATE_LOCK`; a test runs 20 parallel joins and gets exactly 9.
-- A guest who reloads keeps their seat: the page stores the user key per party in `localStorage` and checks it with `GET /party/{code}/me`, which returns only that key's own member record. Before, the key lived only in page memory, so a reload joined again as a second member with the same name, or got 400 in a full party (`backend/tests/test_guest_return.py`).
+- A guest who reloads keeps their seat: the page stores the user key per party in `localStorage` and checks it with `GET /party/{code}/me`, which returns only that key's own member record and its own vote choices. With no answer it says "Could not reach the party. Retrying..." and tries again every 1.5 s. Before, the key lived only in page memory, so a reload joined again as a second member with the same name, or got 400 in a full party (`backend/tests/test_guest_return.py`).
 
 ## Interviewer questions
 

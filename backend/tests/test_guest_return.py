@@ -22,7 +22,7 @@ def test_a_returning_key_gets_its_own_member_record_back(client: TestClient, par
     zoe = _join(client, party_code, "Zoe Hart")
     resp = client.get(f"/party/{party_code}/me", headers={"X-User-Key": zoe["user_key"]})
     assert resp.status_code == 200
-    assert resp.json() == {"user_id": zoe["user_id"], "display_name": "Zoe Hart", "genre": "jazz"}
+    assert resp.json() == {"user_id": zoe["user_id"], "display_name": "Zoe Hart", "genre": "jazz", "votes": {}}
     # no seat was added, and the reply carries no key or other secret
     assert len(client.get(f"/party/{party_code}/poll").json()["members"]) == 1
     assert "user_key" not in resp.json()
@@ -65,3 +65,29 @@ def test_the_key_still_works_after_a_restart(client: TestClient, party_code: str
     PARTIES.update(main.room_store.load())
     resp = client.get(f"/party/{party_code}/me", headers={"X-User-Key": zoe["user_key"]})
     assert resp.status_code == 200 and resp.json()["user_id"] == zoe["user_id"]
+
+
+def test_a_returning_key_gets_back_only_its_own_vote_choices(client: TestClient, party_code: str):
+    """Review of PR #40, nit 6: after a restore the page did not show the guest's earlier votes, and a
+    repeat tap failed silently. /me now returns the caller's own choices, never anyone else's."""
+    zoe = _join(client, party_code, "Zoe Hart")
+    max_ = _join(client, party_code, "Max", "rock")
+    queue = client.post(f"/party/{party_code}/generate-queue", headers=host_headers(party_code)).json()["queue"]
+    a, b, c = (q["track_id"] for q in queue[:3])
+
+    def vote(key, track, value):
+        r = client.post(f"/party/{party_code}/vote", json={"track_id": track, "value": value}, headers={"X-User-Key": key})
+        assert r.status_code == 200, r.text
+    vote(zoe["user_key"], a, 1)
+    vote(zoe["user_key"], b, 1)
+    vote(zoe["user_key"], b, -1)  # a switch: the current choice is what comes back
+    vote(max_["user_key"], c, 1)
+    vote(max_["user_key"], a, -1)
+    client.post(f"/party/{party_code}/vote", json={"track_id": c, "value": 1}, headers=host_headers(party_code))
+
+    me = client.get(f"/party/{party_code}/me", headers={"X-User-Key": zoe["user_key"]}).json()
+    assert me["votes"] == {a: 1, b: -1}
+    assert client.get(f"/party/{party_code}/me", headers={"X-User-Key": max_["user_key"]}).json()["votes"] == {c: 1, a: -1}
+    # the repeat the page now blocks is refused by the server with a sentence the page shows
+    again = client.post(f"/party/{party_code}/vote", json={"track_id": a, "value": 1}, headers={"X-User-Key": zoe["user_key"]})
+    assert again.status_code == 400 and again.json()["detail"] == "You already voted on this track"
