@@ -4,9 +4,9 @@ The owner's decision of 2026-12-02 is "10 people, 1.5 s polls": a party holds 9 
 
 ## Summary
 
-- Healthy through 225 parties (2,250 devices, 1,545 requests/s, poll p95 4.1 ms, vote p95 7.2 ms) on a quiet machine. Collapsed at 250 (poll p95 311 s, 15,971 errors in 60 s).
-- One run at 175 parties also collapsed (poll p95 86 s, 3,330 errors) while other jobs loaded the laptop (load average about 21 at the start). The same 175 step run again 9 minutes later was healthy (poll p95 2.1 ms, 0 errors).
-- `MAX_PARTIES` goes from 400 to 140: 80% of 175, the lowest load that collapsed in any run. It is below 150, the highest step measured healthy in the run that collapsed at 175.
+- Healthy through 225 parties (2,250 devices, 1,545 requests/s, poll p95 4.1 ms, vote p95 7.2 ms). That was in run 1, the busy one, after its 175 step had collapsed: 200 and 225 were healthy in the same run as the machine's other load eased. Collapsed at 250 in run 2 (poll p95 311 s, 15,971 errors in 60 s). The knee is between 225 and 250.
+- The 175 step of run 1 also collapsed (poll p95 86 s, 3,330 errors) while other jobs loaded the laptop (load average about 21 at the start). It looks like the load client running out of CPU: its own send lag was 1.78 s p95, against about 1 ms in every healthy step. The same 175 step run again 9 minutes later was healthy (poll p95 2.1 ms, 0 errors).
+- `MAX_PARTIES` goes from 400 to 140: 80% of 175, the lowest load that collapsed in any run. That is deliberately conservative, since the 175 collapse looks like the client and not the server. In the review of PR #40 a local re-run had 140 and 225 parties healthy (960 and 1,545 requests/s, poll p95 1.8 and 2.0 ms, 0 errors). 140 stays; the owner can raise it after a quiet re-run.
 - No acknowledged vote was lost (0 mismatches in the saved files in every step), the LLM bound held (shortest gap between two calls for one party 30.8 s, 0 cache bypasses), and there were 0 torn reads of a party file and 0 gunicorn worker timeouts. One acknowledged add was missing from the queue at the end of one step (see Data checks).
 
 ## Machine and method
@@ -46,9 +46,9 @@ Both collapses look alike, and like the one at 500 parties on 2026-11-29: the wo
 
 ## MAX_PARTIES
 
-`MAX_PARTIES` is now 140 (`backend/app/config.py`), from 400. How it was chosen: the rule from the earlier reports is 80% of the first load that collapsed. Two loads collapsed here, 175 (on a busy machine) and 250 (on a quiet one). Production shares its CPU too, and Railway's CPU was not measured, so the lower one sets the cap: 80% of 175 is 140. 140 is also below 150, the highest step measured healthy in the busy run. A party over the cap gets the existing 503 `Too many live parties, try again later` (`test_party_count_is_capped`). At 140 parties one instance carries 1,400 devices and about 960 requests/s, against 1,067 polls/s at the old cap of 400 parties of 8 devices every 3 s.
+`MAX_PARTIES` is now 140 (`backend/app/config.py`), from 400. How it was chosen: the rule from the earlier reports is 80% of the first load that collapsed. Two loads collapsed here: 175 in run 1 (busy machine, client send lag 1.78 s, so most likely the client ran out of CPU) and 250 in run 2. Run 1 was healthy at 200 and 225 after its 175 collapse, so the knee is between 225 and 250. The cap still uses the lower collapse, on purpose: production shares its CPU too and Railway's CPU was not measured, so 80% of 175 is 140. This is deliberately conservative. In the review of PR #40 a local re-run had 140 and 225 parties healthy (960 and 1,545 requests/s, poll p95 1.8 and 2.0 ms, 0 errors). A party over the cap gets the existing 503 `Too many live parties, try again later` (`test_party_count_is_capped`). At 140 parties one instance carries 1,400 devices and about 960 requests/s, against 1,067 polls/s at the old cap of 400 parties of 8 devices every 3 s.
 
-If the 175 collapse is treated as noise from the other jobs, the same rule on 250 gives 200, and 200 was measured healthy. That is the number to use only after a quiet re-run confirms it.
+If the 175 collapse is treated as the client's, the same rule on 250 gives 200, and 200 was measured healthy. The owner can raise `MAX_PARTIES` to that after a quiet re-run confirms it.
 
 ## Data checks
 

@@ -34,7 +34,7 @@ flowchart TD
 ## Interviewer questions
 
 - "What does it cost?" Up to 10 devices (9 guests and the host) x 1 request per 1.5 s = about 6.7 requests per second per party, each returning the whole queue (capped at 200 tracks).
-- "Why not WebSockets?" They add connection state per device, reconnection logic, and sticky routing; with one instance and polling at 1.5 s, a vote reaches every device within 1.5 s, which is enough for a party.
+- "Why not WebSockets?" They add connection state per device, reconnection logic, and sticky routing; with one instance and polling at 1.5 s, a vote reaches every device within about 2 seconds (the 1.5 s poll plus the round trip), which is enough for a party.
 - "Race between a click and a poll?" The click updates local state right away; the next poll brings the server's view, which already includes the click.
 
 ## Twists

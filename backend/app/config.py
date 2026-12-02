@@ -21,9 +21,10 @@ class Settings(BaseSettings):
     # Empty: try groq, then openai, then bedrock. Or name exactly one of them.
     llm_provider: str = ""
     youtube_api_key: str = ""
-    # 80% of 175, the lowest load that collapsed in the 2026-12-02 run at 10 devices per party polling every
-    # 1.5 s (Apple M4 Pro laptop; healthy through 225 on a quiet machine, collapsed at 250, and once at 175
-    # while other jobs loaded it): party 141 gets a 503 instead of slowing every party. See
+    # 80% of 175, the lowest load that collapsed in the 2026-12-02 runs at 10 devices per party polling every
+    # 1.5 s (Apple M4 Pro laptop). Deliberately conservative: that 175 collapse looks like the load client
+    # running out of CPU, the same run was healthy at 200 and 225, and the knee is between 225 and 250.
+    # Party 141 gets a 503 instead of slowing every party. The owner can raise it after a quiet re-run. See
     # docs/load/load-10-people-1.5s-polls-2026-12-02.md. Set MAX_PARTIES lower if the host CPU is slower.
     max_parties: int = 140
     max_queue: int = 200
