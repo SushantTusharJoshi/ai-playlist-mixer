@@ -77,7 +77,7 @@ def test_a_guest_name_with_an_instruction_is_still_checked():
 def test_template_reads_like_a_person_and_names_no_method():
     users = _users(("Maya", "rock"), ("Jon", "pop"), ("Ana", "jazz"), ("Bo", "rock"))
     out = template_summary(users)
-    assert out == "4 guests so far, into jazz, pop and rock. The queue takes turns, so everyone hears their own picks."
+    assert out == "4 guests so far, into rock, jazz and pop. The queue takes turns, so everyone hears their own picks."
     assert "ML" not in out and "fairness" not in out
 
 
@@ -88,3 +88,10 @@ def test_template_edges():
     # A genre that is not on our list never reaches the text
     assert template_summary(_users(("Maya", "<b>made-up</b>"))) == (
         "1 guest so far. The queue takes turns, so everyone hears their own picks.")
+
+
+def test_template_counts_genres_past_four_instead_of_dropping_them():
+    users = _users(("Maya", "rock"), ("Jordan", "pop"), ("Priya", "k-pop"), ("Diego", "latin"),
+                   ("Aisha", "r&b"), ("Sam", "indie"), ("Leo", "jazz"), ("Bo", "rock"))
+    assert template_summary(users) == (
+        "8 guests so far, into rock, indie, jazz and 4 more. The queue takes turns, so everyone hears their own picks.")

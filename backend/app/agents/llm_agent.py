@@ -124,10 +124,16 @@ def template_summary(users: list[UserProfile]) -> str:
     n = len(users)
     if not n:
         return "No guests yet. Share the code, then Generate Queue."
-    genres = sorted({u.genre for u in users if u.genre in GENRE_DEFAULTS})[:5]
+    counts: dict[str, int] = {}
+    for u in users:
+        if u.genre in GENRE_DEFAULTS:
+            counts[u.genre] = counts.get(u.genre, 0) + 1
+    # Most-picked genres first (ties alphabetical); past four, the rest are counted, not dropped
+    genres = sorted(counts, key=lambda g: (-counts[g], g))
     head = f"{n} guest{'s' if n != 1 else ''} so far"
     if genres:
-        taste = genres[0] if len(genres) == 1 else ", ".join(genres[:-1]) + " and " + genres[-1]
+        shown = genres if len(genres) <= 4 else genres[:3] + [f"{len(genres) - 3} more"]
+        taste = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
         head += f", into {taste}"
     return head + ". The queue takes turns, so everyone hears their own picks."
 
