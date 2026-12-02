@@ -376,6 +376,7 @@ def add_track(code: str, track: Track, added_by: str = Query("", max_length=40),
 # ── Veto ──────────────────────────────────────────
 VETO_REASON = "replaces a vetoed track"
 AUDIT_MAX = 500  # per party; the oldest entries drop off first (the veto list itself is never trimmed)
+VETO_MAX = 200  # per party; past it a veto is refused, so a vetoed track still never comes back
 
 @app.post("/party/{code}/veto")
 @mutates(_store, PARTIES)
@@ -387,15 +388,16 @@ def veto(code: str, req: VetoRequest, x_host_key: str | None = Header(None)):
     if idx is None: raise HTTPException(404, "Track is not in the queue")
     if req.track_id == p.now_playing.track_id:
         raise HTTPException(409, "This track is playing: press Next to skip it")
+    if len(p.vetoed) >= VETO_MAX:
+        raise HTTPException(409, f"Veto limit reached ({VETO_MAX} per party)")
     removed = p.queue.pop(idx)
-    if req.track_id not in p.vetoed:
-        p.vetoed.append(req.track_id)
+    p.vetoed.add(req.track_id)
     # Same candidates as Generate Queue: every guest's tracks plus the catalog, scored for the room.
     pool = {t.id for u in p.members for t in u.candidate_tracks}
     padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool]
     ranked = ranking_agent.rank(p.members, votes=voting_agent.get_votes(p), extra=padding, skips=p.skips)
     # Not queued, not vetoed, not played already, not playing now.
-    exclude = {q.track.id for q in p.queue} | set(p.vetoed) | set(p.history) | {p.now_playing.track_id}
+    exclude = {q.track.id for q in p.queue} | p.vetoed | set(p.history) | {p.now_playing.track_id}
     item = best_replacement(ranked, exclude, p.queue[max(idx - 2, 0):idx])
     if item is not None:
         item.reasons = item.reasons + [VETO_REASON]

@@ -99,7 +99,8 @@ class PartySession(BaseModel):
     # Skips in this party, oldest first; ranking turns them into a small penalty.
     skips: list[SkipRecord] = Field(default_factory=list)
     # Track ids the host vetoed: never queued again in this party (Generate, replacements, adds).
-    vetoed: list[str] = Field(default_factory=list)
+    # A set for the membership checks; at most VETO_MAX (main.py) per party.
+    vetoed: set[str] = Field(default_factory=set)
     # Host actions, oldest first (vetoes with their replacement).
     audit_log: list[AuditEntry] = Field(default_factory=list)
     # Secret returned only to the device that created the party. Host-only

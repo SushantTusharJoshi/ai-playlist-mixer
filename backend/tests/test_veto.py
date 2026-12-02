@@ -35,7 +35,7 @@ def test_only_the_host_can_veto(client: TestClient):
     assert _veto(client, code, target, headers={"X-User-Key": guest_key}).status_code == 403
     assert _veto(client, code, target, headers={}).status_code == 403
     assert _veto(client, code, target, headers={"X-Host-Key": "not-the-key"}).status_code == 403
-    assert target in _ids(code) and PARTIES[code].vetoed == [] and PARTIES[code].audit_log == []
+    assert target in _ids(code) and PARTIES[code].vetoed == set() and PARTIES[code].audit_log == []
 
 
 def test_veto_puts_the_best_eligible_track_in_the_same_place(client: TestClient):
@@ -104,7 +104,7 @@ def test_vetoes_are_audited_in_the_party_history_and_survive_a_restart(client: T
     key = PARTIES[code].host_key
     PARTIES.clear()  # simulate the restart inside this process
     with TestClient(main.app) as fresh:
-        assert PARTIES[code].vetoed == [target]
+        assert PARTIES[code].vetoed == {target}
         assert PARTIES[code].audit_log[0].replacement_id == new
         fresh.post(f"/party/{code}/generate-queue", headers={"X-Host-Key": key})
         assert target not in _ids(code)
@@ -117,7 +117,7 @@ def test_the_playing_track_and_unknown_tracks_cannot_be_vetoed(client: TestClien
                 json={"track_id": first.id, "name": first.name, "artist": first.artist})
     assert _veto(client, code, first.id).status_code == 409
     assert _veto(client, code, "not-queued").status_code == 404
-    assert first.id in _ids(code) and PARTIES[code].vetoed == []
+    assert first.id in _ids(code) and PARTIES[code].vetoed == set()
 
 
 def test_replacement_prefers_a_track_that_keeps_genres_apart():
@@ -128,3 +128,27 @@ def test_replacement_prefers_a_track_that_keeps_genres_apart():
     assert best_replacement(ranked, set(), before).track.id == "rock1"  # best that shares no genre
     assert best_replacement(ranked, {"rock1"}, before).track.id == "pop1"  # none qualifies: best anyway
     assert best_replacement(ranked, {"pop1", "rock1", "pop2"}, before) is None
+
+
+def test_the_veto_list_is_capped_and_a_veto_past_the_cap_is_refused(client: TestClient):
+    code, _ = _party(client)
+    assert main.VETO_MAX == 200
+    p = PARTIES[code]
+    p.vetoed.update(f"old-{i}" for i in range(main.VETO_MAX - 1))  # 199 earlier vetoes
+    first, second = _ids(code)[0], _ids(code)[1]
+
+    assert _veto(client, code, first).status_code == 200  # the 200th still works
+    assert len(p.vetoed) == main.VETO_MAX
+    before, audit = _ids(code), len(p.audit_log)
+
+    r = _veto(client, code, second)
+    assert r.status_code == 409
+    assert "limit" in r.json()["detail"].lower()
+    assert _ids(code) == before and second in before  # nothing removed or replaced
+    assert len(p.vetoed) == main.VETO_MAX and second not in p.vetoed
+    assert len(p.audit_log) == audit
+
+
+def test_the_veto_list_is_a_set():
+    from app.models.schemas import PartySession
+    assert isinstance(PartySession(code="X", host_id="h").vetoed, set)
