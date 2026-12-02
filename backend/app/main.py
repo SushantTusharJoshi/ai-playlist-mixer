@@ -459,6 +459,14 @@ async def _choose(p: PartySession, candidates: list[QueueItem], has_spotify: boo
             return item, src
     return None
 
+def _gone(p: PartySession, choice: tuple[QueueItem, str] | None) -> bool:
+    """The chosen track left the queue or was vetoed while the lock was released for the source
+    lookup (call under STATE_LOCK). Then the press does nothing, so a vetoed track never starts."""
+    if choice is None:
+        return False
+    tid = choice[0].track.id
+    return tid in p.vetoed or playback.find(p.queue, tid) is None
+
 async def _commit(p: PartySession, body: dict) -> dict:
     """Save a player change. The caller stamps last_active_at in the same critical section as the
     change, so an expiry between that section and this save cannot drop the party."""
@@ -479,6 +487,8 @@ async def play_track(code: str, req: PlayRequest, x_host_key: str | None = Heade
     if choice is None:
         raise HTTPException(409, "No playable source for this track: connect Spotify, or add it from a YouTube result")
     with STATE_LOCK:
+        if _gone(p, choice):
+            return _np_reply(p, False)
         playback.set_track(p, *choice, push_current=True)
         p.last_active_at = time.time()
         body = _np_reply(p, True)
@@ -512,8 +522,8 @@ async def play_next(code: str, req: SkipRequest, x_host_key: str | None = Header
         choice = await _choose(p, again, has_spotify)
         wrapped = choice is not None
     with STATE_LOCK:
-        # DECISION: someone else changed the track while we searched
-        if p.now_playing.seq != seq:
+        # DECISION: someone else changed the track, or vetoed the chosen one, while we searched
+        if p.now_playing.seq != seq or _gone(p, choice):
             return _np_reply(p, False)
         # STEP: a Next press on a playing track is a skip: keep it as feedback for ranking
         if req.skipped:
@@ -556,7 +566,7 @@ async def play_prev(code: str, req: SkipRequest, x_host_key: str | None = Header
         p.last_active_at = time.time()  # before the search: an expiry while it runs must not drop the party
     choice = await _choose(p, candidates, has_spotify)
     with STATE_LOCK:
-        if p.now_playing.seq != seq:
+        if p.now_playing.seq != seq or _gone(p, choice):
             return _np_reply(p, False)
         if choice:
             playback.drop_history_from(p, choice[0].track.id)
