@@ -91,7 +91,7 @@ def _code(n=6):
 # only grants guest actions. Host-only actions need the host key that
 # /party/create returns to the creating device. Guest votes and additions
 # need the user key that /join returns.
-SECRET_FIELDS = {"spotify_token", "spotify_refresh", "host_key", "member_keys", "vote_choices"}
+SECRET_FIELDS = {"spotify_token", "spotify_refresh", "host_key", "member_keys", "vote_choices", "utm_counts"}
 
 def _party(code: str) -> PartySession:
     p = PARTIES.get(code)
@@ -220,8 +220,31 @@ def join(code: str, req: JoinRequest):
     u = profile_agent.normalize_dummy_user(u)
     p.members.append(u)
     p.member_keys[user_key] = uid
+    # STEP: count the join's UTM tags, if any; only the count is kept, nothing ties it to this guest
+    utm_key = req.utm.key() if req.utm else None
+    if utm_key:
+        p.utm_counts[utm_key] = p.utm_counts.get(utm_key, 0) + 1
     # RETURN: the public id plus the secret key this device sends on votes and additions
     return {"user_id":uid, "user_key":user_key, "members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members]}
+
+@app.get("/party/{code}/utm")
+def utm_counts(code: str, x_host_key: str | None = Header(None)):
+    """Host only: how many joins came from each campaign tag. Aggregated counts, no guest data."""
+    with STATE_LOCK:
+        p = _party(code)
+        _require_host(p, x_host_key)
+        counts = dict(p.utm_counts)
+        joins = len(p.members)
+    by: dict[str, dict[str, int]] = {"source": {}, "medium": {}, "campaign": {}}
+    combos = []
+    for key, n in sorted(counts.items()):
+        source, medium, campaign = key.split("|")
+        combos.append({"source": source, "medium": medium, "campaign": campaign, "joins": n})
+        for field, value in (("source", source), ("medium", medium), ("campaign", campaign)):
+            if value:
+                by[field][value] = by[field].get(value, 0) + n
+    return {"joins": joins, "tagged_joins": sum(counts.values()), "by_source": by["source"],
+            "by_medium": by["medium"], "by_campaign": by["campaign"], "combos": combos}
 
 # ── Generate Queue ────────────────────────────────
 ADDED_REASONS = ("added by ", "queued by ")  # reasons add-track and queue-next write

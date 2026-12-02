@@ -1,7 +1,8 @@
+import re
 import time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # Length caps keep guest-supplied text small: it is shown on every device
@@ -96,6 +97,9 @@ class PartySession(BaseModel):
     # Net votes per track, and each voter's current choice ("voter|track" -> -1 or 1).
     votes: dict[str, int] = Field(default_factory=dict)
     vote_choices: dict[str, int] = Field(default_factory=dict)
+    # Joins that arrived with UTM tags, counted per "source|medium|campaign" ("" for a missing tag).
+    # Counts only: nothing links a tag to a guest. Host-only (GET /party/{code}/utm).
+    utm_counts: dict[str, int] = Field(default_factory=dict)
     # Last time anyone polled or changed this party; drives idle expiry.
     last_active_at: float = Field(default_factory=time.time)
 
@@ -103,9 +107,36 @@ class CreatePartyRequest(BaseModel):
     host_id: str = "host-dev"
     theme: str = "balanced party"
 
+UTM_MAX_LEN = 64
+_UTM_SAFE = re.compile(r"^[a-z0-9._-]+$")
+
+
+class UtmTags(BaseModel):
+    """Campaign tags from the link a guest opened. A value that is not a short, safe token
+    (letters, digits, dot, underscore, hyphen; at most 64) is dropped, never an error: a guest
+    cannot fix the link they were sent, so a bad tag must not block the join."""
+    source: str | None = None
+    medium: str | None = None
+    campaign: str | None = None
+
+    @field_validator("source", "medium", "campaign", mode="before")
+    @classmethod
+    def _safe(cls, v):
+        if not isinstance(v, str):
+            return None
+        v = v.strip().lower()
+        return v if len(v) <= UTM_MAX_LEN and _UTM_SAFE.match(v) else None
+
+    def key(self) -> str | None:
+        """'source|medium|campaign' for counting, or None when no tag survived."""
+        tags = (self.source or "", self.medium or "", self.campaign or "")
+        return "|".join(tags) if any(tags) else None
+
+
 class JoinRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
     genre: str = Field(max_length=40)
+    utm: UtmTags | None = None
 
 class JoinDummyRequest(BaseModel):
     dummy_user_id: str

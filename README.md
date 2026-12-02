@@ -222,6 +222,8 @@ Party and host pages are private links: they send `noindex` in both a meta tag a
 
 Join QR code. The host page shows a QR code for the join link next to Share Link, with the link also shown as text. The QR is drawn in the browser with `qrcode-generator` (MIT, no dependencies), so the party code is never sent to a QR service or any other third party.
 
+Campaign tags (UTM). If the landing page or a join link is opened with `utm_source`, `utm_medium` or `utm_campaign`, the page keeps those three values in the tab's `sessionStorage` and sends them with the join, and nothing else (no name, no device id). Each value must be a short, safe token: lower-cased, letters, digits, `.`, `_` and `-` only, at most 64 characters; any other value is dropped (the browser and the server apply the same rule) and the join still goes through. The server keeps only a count per source, medium and campaign combination on the party (`utm_counts`), never which guest brought which tag, and the count is saved and expires with the party. Only the host can read it: `GET /party/{code}/utm` with `X-Host-Key` returns the number of joins, how many carried tags, and counts by source, by medium, by campaign and per combination. Guests and the public party view never see it. Because a link's author chooses the values, do not put names or other personal data in campaign tags.
+
 ## About the coder
 
 Built by [Sushant Joshi](https://github.com/SushantTusharJoshi), an AI engineer. The party-summary eval gate uses

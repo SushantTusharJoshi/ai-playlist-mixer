@@ -1,6 +1,7 @@
 'use client';
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
+import { loadUtm, rememberUtm } from '../../../lib/utm';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
@@ -48,6 +49,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   }, [code]);
 
   // LOOP: poll now, then every 3000 ms until the page closes
+  useEffect(() => { rememberUtm(window.location.search); }, []);
   useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
   useEffect(() => {
     const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); };
@@ -58,7 +60,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     if (!userName.trim()) return;
     setJoining(true);
     try {
-      const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre }) });
+      const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre, utm: loadUtm() }) });
       setUserId(d.user_id); setUserKey(d.user_key || ''); poll();
     } catch (e: any) { alert(e.message); }
     setJoining(false);
