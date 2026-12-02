@@ -15,12 +15,13 @@ from app import playback
 from app.agents.fairness_agent import FairnessAgent, reorder_after_vote
 from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key
 from app.agents.profile_agent import ProfileAgent
-from app.agents.ranking_agent import RankingAgent, playlist_target, select_playlist
+from app.agents.ranking_agent import RankingAgent, best_replacement, playlist_target, select_playlist
 from app.agents.voting_agent import VotingAgent, vote_boost
 from app.config import settings
 from app.data import AVAILABLE_GENRES, GENRE_DEFAULTS, PARTIES, TRACK_CATALOG, tracks_for_genre
 from app.ml.features import cluster_guests, user_similarity_matrix
 from app.models.schemas import (
+    AuditEntry,
     ClusterInfo,
     CreatePartyRequest,
     JoinRequest,
@@ -35,6 +36,7 @@ from app.models.schemas import (
     SkipRequest,
     Track,
     UserProfile,
+    VetoRequest,
     VoteRequest,
 )
 from app.persistence import STATE_LOCK, RoomStore, mutates
@@ -267,6 +269,7 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool and tid not in added]
         ranked = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()] + padding,
                                     skips=p.skips)
+        ranked = [q for q in ranked if q.track.id not in p.vetoed]  # a vetoed track never comes back
         for item in ranked:
             if item.track.id in added:
                 credit = [r for r in added[item.track.id].reasons if r.startswith(ADDED_REASONS)]
@@ -362,11 +365,45 @@ def add_track(code: str, track: Track, added_by: str = Query("", max_length=40),
     _, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
     if any(q.track.id == track.id for q in p.queue):
         return {"added":False,"reason":"duplicate"}
+    if track.id in p.vetoed:
+        return {"added":False,"reason":"vetoed"}
     if len(p.queue) >= settings.max_queue:
         raise HTTPException(400, f"Queue is full ({settings.max_queue} tracks max)")
     reason = f"added by {who}"
     p.queue.append(QueueItem(track=track, score=0.5, reasons=[reason], votes=0, matched_users=[]))
     return {"added":True,"queue_length":len(p.queue)}
+
+# ── Veto ──────────────────────────────────────────
+VETO_REASON = "replaces a vetoed track"
+AUDIT_MAX = 500  # per party; the oldest entries drop off first (the veto list itself is never trimmed)
+
+@app.post("/party/{code}/veto")
+@mutates(_store, PARTIES)
+def veto(code: str, req: VetoRequest, x_host_key: str | None = Header(None)):
+    """Host only: take a queued track out for good and put the best eligible track in its place."""
+    p = _party(code)
+    _require_host(p, x_host_key)
+    idx = next((i for i, q in enumerate(p.queue) if q.track.id == req.track_id), None)
+    if idx is None: raise HTTPException(404, "Track is not in the queue")
+    if req.track_id == p.now_playing.track_id:
+        raise HTTPException(409, "This track is playing: press Next to skip it")
+    removed = p.queue.pop(idx)
+    if req.track_id not in p.vetoed:
+        p.vetoed.append(req.track_id)
+    # Same candidates as Generate Queue: every guest's tracks plus the catalog, scored for the room.
+    pool = {t.id for u in p.members for t in u.candidate_tracks}
+    padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool]
+    ranked = ranking_agent.rank(p.members, votes=voting_agent.get_votes(p), extra=padding, skips=p.skips)
+    # Not queued, not vetoed, not played already, not playing now.
+    exclude = {q.track.id for q in p.queue} | set(p.vetoed) | set(p.history) | {p.now_playing.track_id}
+    item = best_replacement(ranked, exclude, p.queue[max(idx - 2, 0):idx])
+    if item is not None:
+        item.reasons = item.reasons + [VETO_REASON]
+        p.queue.insert(idx, item)
+    p.audit_log.append(AuditEntry(action="veto", track_id=req.track_id, name=removed.track.name,
+                                  replacement_id=item.track.id if item else "", by="host", at=time.time()))
+    del p.audit_log[:-AUDIT_MAX]
+    return {"removed": req.track_id, "replacement": _qi(item) if item else None, "queue": [_qi(q) for q in p.queue]}
 
 # ── Now Playing ───────────────────────────────────
 # The server's now_playing is the one source of truth for what the room plays.
@@ -575,6 +612,8 @@ def queue_next(code: str, track: Track, added_by: str = Query("", max_length=40)
     # Don't add duplicates
     if any(q.track.id == track.id for q in p.queue):
         return {"added": False, "reason": "duplicate"}
+    if track.id in p.vetoed:
+        return {"added": False, "reason": "vetoed"}
     if len(p.queue) >= settings.max_queue:
         raise HTTPException(400, f"Queue is full ({settings.max_queue} tracks max)")
     reason = f"queued by {who}"

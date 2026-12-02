@@ -70,6 +70,15 @@ class SkipRecord(BaseModel):
     by: str = ""  # who pressed it: "host" (only the host can press Next)
     at: float = 0
 
+class AuditEntry(BaseModel):
+    """One host action kept in the party's history (today: a veto)."""
+    action: str
+    track_id: str
+    name: str = ""
+    replacement_id: str = ""  # the track the ranking agent put in its place, "" if none was eligible
+    by: str = "host"
+    at: float = 0
+
 class PartySession(BaseModel):
     code: str
     host_id: str
@@ -89,6 +98,10 @@ class PartySession(BaseModel):
     history: list[str] = Field(default_factory=list)
     # Skips in this party, oldest first; ranking turns them into a small penalty.
     skips: list[SkipRecord] = Field(default_factory=list)
+    # Track ids the host vetoed: never queued again in this party (Generate, replacements, adds).
+    vetoed: list[str] = Field(default_factory=list)
+    # Host actions, oldest first (vetoes with their replacement).
+    audit_log: list[AuditEntry] = Field(default_factory=list)
     # Secret returned only to the device that created the party. Host-only
     # endpoints (playback, queue generation, Spotify token) require it.
     host_key: str = ""
@@ -160,6 +173,9 @@ class NowPlayingRequest(BaseModel):
     is_playing: bool = True
     started_at: float = 0
 
+
+class VetoRequest(BaseModel):
+    track_id: str = Field(min_length=1, max_length=120)
 
 class PlayRequest(BaseModel):
     track_id: str = Field(min_length=1, max_length=120)

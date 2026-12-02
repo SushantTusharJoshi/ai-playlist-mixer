@@ -72,6 +72,16 @@ class RankingAgent:
         return sorted(queue, key=lambda x: x.score, reverse=True)
 
 
+def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[QueueItem]) -> QueueItem | None:
+    """The best-scored track not in `exclude`, preferring one that shares no genre with `before`
+    (the tracks just ahead of the empty slot), the same rule as the genre rerank. None if nothing is eligible."""
+    eligible = [q for q in ranked if q.track.id not in exclude]
+    if not eligible:
+        return None
+    recent = {g.lower() for q in before for g in q.track.genres}
+    return next((q for q in eligible if not {g.lower() for g in q.track.genres} & recent), eligible[0])
+
+
 PLAYLIST_MIN, PLAYLIST_MAX = 20, 30
 PADDED_REASON = "picked to fill the playlist"
 

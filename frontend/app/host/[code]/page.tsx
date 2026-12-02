@@ -65,6 +65,8 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   async function queueNext(t: any) { try { const d = await api(`/party/${code}/queue-next`, { method: 'POST', headers: hostHeaders(code), body: trackBody(t) }); if (d.added) { setAdded(p => new Set(p).add(t.id)); poll(); } } catch {} }
   async function connectSpotify() { try { const d = await api(`/party/${code}/spotify/login-url`, { method: 'POST', headers: hostHeaders(code) }); if (d.url) window.location.href = d.url; } catch { alert('Only the device that created this party can connect Spotify'); } }
   async function genQueue() { setGenerating(true); try { const d = await api(`/party/${code}/generate-queue`, { method: 'POST', headers: hostHeaders(code) }); if (d.queue) setQueue(d.queue); if (d.members) setMembers(d.members); if (d.ai_summary) setSummary(d.ai_summary); setCooldown(30); const t = setInterval(() => setCooldown(c => { if (c <= 1) { clearInterval(t); return 0; } return c - 1; }), 1000); } catch { alert('Add guests first'); } setGenerating(false); }
+  // A veto is permanent for this party, so it asks first. The server puts the best eligible track in its place.
+  async function veto(tid: string, name: string) { if (!window.confirm(`Veto "${name}"? It will not come back in this party.`)) return; try { const d = await api(`/party/${code}/veto`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid }) }); if (d.queue) setQueue(d.queue); } catch {} }
   async function vote(tid: string, v: number) { try { const d = await api(`/party/${code}/vote`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid, value: v }) }); if (d.queue) setQueue(d.queue); } catch {} }
 
   const displayQ = sortBy === 'votes' ? [...queue].sort((a, b) => b.votes - a.votes) : queue;
@@ -140,6 +142,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
                 </div>
               </div>
               {isHost && playAs && <button className="btn btn-sm btn-secondary" onClick={() => player.current?.play(item.track_id)} title={playAs === 'match' ? 'Find this track and play it' : 'Play now'} aria-label={`Play ${item.name}`} style={{ padding: '4px 10px', fontSize: 14 }}><PlayIcon size={14} /></button>}
+              {isHost && !isPlaying && <button className="btn btn-sm btn-secondary" onClick={() => veto(item.track_id, item.name)} title="Remove for good; the best other track takes its place" aria-label={`Veto ${item.name}`} style={{ padding: '4px 10px', fontSize: 12 }}>Veto</button>}
               <span className="track-score">{item.score?.toFixed(3)}</span>
               <div className="track-votes">
                 <button className="btn-vote up" onClick={() => vote(item.track_id, 1)}>▲</button>
