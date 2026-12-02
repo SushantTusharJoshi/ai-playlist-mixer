@@ -260,7 +260,7 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
 
         votes = voting_agent.get_votes(p)
         # Tracks guests added by hand are not in anyone's candidate pool: rank them with the rest
-        # instead of dropping them, and keep their source and "added by" credit. A catalog track
+        # and keep their source and "added by" credit; they then compete for their adder's turns. A catalog track
         # with no credit was padding from an earlier Generate: it competes again like any candidate.
         pool = {t.id for u in p.members for t in u.candidate_tracks}
         added = {q.track.id: q for q in p.queue if q.track.id not in pool
@@ -270,13 +270,21 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         ranked = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()] + padding,
                                     skips=p.skips)
         ranked = [q for q in ranked if q.track.id not in p.vetoed]  # a vetoed track never comes back
+        names = {m.display_name: m.id for m in p.members}
+        owners: dict[str, str] = {}
         for item in ranked:
             if item.track.id in added:
-                credit = [r for r in added[item.track.id].reasons if r.startswith(ADDED_REASONS)]
+                old = added[item.track.id]
+                credit = [r for r in old.reasons if r.startswith(ADDED_REASONS)]
                 item.reasons = credit + item.reasons
-        # 20 to 30 tracks (default 25): hand-added and now-playing tracks stay; pad or trim fairly
-        keep = set(added) | ({p.now_playing.track_id} if p.now_playing.track_id else set())
-        p.queue = select_playlist(ranked, p.members, keep, playlist_target(settings.playlist_size))
+                item.added_by = old.added_by
+                # Older saves have no added_by: find the guest by the name in the credit.
+                name = credit[0].split(" by ", 1)[1] if credit else ""
+                owners[item.track.id] = old.added_by or ("host" if name == "Host" else names.get(name, name))
+        # 20 to 30 tracks (default 25): the playing track stays; hand-added tracks take their adder's
+        # turns; pad or trim fairly
+        keep = {p.now_playing.track_id} if p.now_playing.track_id else set()
+        p.queue = select_playlist(ranked, p.members, keep, playlist_target(settings.playlist_size), owners)
         p.queue = fairness_agent.rerank(p.queue)
 
         cr = cluster_guests(p.members)
@@ -362,7 +370,7 @@ def vote(code: str, req: VoteRequest, x_host_key: str | None = Header(None), x_u
 def add_track(code: str, track: Track, added_by: str = Query("", max_length=40),
               x_host_key: str | None = Header(None), x_user_key: str | None = Header(None)):
     p = _party(code)
-    _, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
+    voter, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
     if any(q.track.id == track.id for q in p.queue):
         return {"added":False,"reason":"duplicate"}
     if track.id in p.vetoed:
@@ -370,7 +378,7 @@ def add_track(code: str, track: Track, added_by: str = Query("", max_length=40),
     if len(p.queue) >= settings.max_queue:
         raise HTTPException(400, f"Queue is full ({settings.max_queue} tracks max)")
     reason = f"added by {who}"
-    p.queue.append(QueueItem(track=track, score=0.5, reasons=[reason], votes=0, matched_users=[]))
+    p.queue.append(QueueItem(track=track, score=0.5, reasons=[reason], votes=0, matched_users=[], added_by=voter))
     return {"added":True,"queue_length":len(p.queue)}
 
 # ── Veto ──────────────────────────────────────────
@@ -620,7 +628,7 @@ def stop_playing(code: str, x_host_key: str | None = Header(None)):
 def queue_next(code: str, track: Track, added_by: str = Query("", max_length=40),
                x_host_key: str | None = Header(None), x_user_key: str | None = Header(None)):
     p = _party(code)
-    _, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
+    voter, who = _actor(p, x_host_key, x_user_key)  # the name comes from the server, not added_by
     # Don't add duplicates
     if any(q.track.id == track.id for q in p.queue):
         return {"added": False, "reason": "duplicate"}
@@ -629,7 +637,7 @@ def queue_next(code: str, track: Track, added_by: str = Query("", max_length=40)
     if len(p.queue) >= settings.max_queue:
         raise HTTPException(400, f"Queue is full ({settings.max_queue} tracks max)")
     reason = f"queued by {who}"
-    item = QueueItem(track=track, score=0.99, reasons=[reason], votes=0, matched_users=[])
+    item = QueueItem(track=track, score=0.99, reasons=[reason], votes=0, matched_users=[], added_by=voter)
     # Find currently playing track and insert after it
     np_idx = -1
     for i, q in enumerate(p.queue):

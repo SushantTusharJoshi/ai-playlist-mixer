@@ -92,14 +92,20 @@ def playlist_target(size: int) -> int:
 
 
 def select_playlist(ranked: list[QueueItem], users: list[UserProfile], keep: set[str],
-                    target: int) -> list[QueueItem]:
+                    target: int, added: dict[str, str] | None = None) -> list[QueueItem]:
     """Choose `target` tracks from `ranked` (best score first), returned best score first.
 
-    - Tracks in `keep` (hand-added, now playing) always stay and count toward the target.
-    - Few: every guest-provided track goes in, then the best-scored other candidates pad it.
-    - Many: guests take turns (join order), each taking their best-scored remaining own track,
-      so every guest gets an even share before anyone gets more.
+    - Tracks in `keep` (now playing) always stay and count toward the target.
+    - `added` maps hand-added track ids to who added them (a guest id, "host", or a name).
+    - Few: every guest-provided and hand-added track goes in, then the best-scored other
+      candidates pad it.
+    - Many: guests take turns (join order, then the host and anyone else who added tracks).
+      On a turn a guest takes their best-scored remaining hand-added track, or else their
+      best-scored remaining own candidate, so every guest gets an even share before anyone
+      gets more, and hand-adding many tracks cannot crowd the others out. Hand-added tracks
+      that did not win a turn are left out of this playlist (a choice the owner can change).
     """
+    added = added or {}
     # STEP: the tracks that always stay
     chosen = [q for q in ranked if q.track.id in keep]
     taken = {q.track.id for q in chosen}
@@ -107,18 +113,30 @@ def select_playlist(ranked: list[QueueItem], users: list[UserProfile], keep: set
     if slots <= 0:
         return chosen
     provided = {t.id for u in users for t in u.candidate_tracks}
-    pool = [q for q in ranked if q.track.id in provided and q.track.id not in taken]
+    pool = [q for q in ranked if (q.track.id in provided or q.track.id in added) and q.track.id not in taken]
     # DECISION: guests gave few tracks, so take them all and pad with the best of the rest
     if len(pool) <= slots:
-        padding = [q for q in ranked if q.track.id not in provided and q.track.id not in taken]
+        padding = [q for q in ranked
+                   if q.track.id not in provided and q.track.id not in added and q.track.id not in taken]
         padding = padding[:slots - len(pool)]
         for q in padding:
             q.reasons = q.reasons + [PADDED_REASON]
         picked = pool + padding
     else:
-        # LOOP: guests gave many, so take turns: each guest's best remaining own track per round
+        # LOOP: guests gave many, so take turns: each guest's best remaining hand-added track, else own track
         order = {q.track.id: i for i, q in enumerate(pool)}
-        own = [sorted((t.id for t in u.candidate_tracks if t.id in order), key=order.__getitem__) for u in users]
+
+        def best_first(ids) -> list[str]:
+            return sorted((i for i in ids if i in order), key=order.__getitem__)
+
+        def hand_added(owner: str) -> list[str]:
+            return best_first(tid for tid, who in added.items() if who == owner)
+
+        guest_ids = {u.id for u in users}
+        others = list(dict.fromkeys(added[q.track.id] for q in pool
+                                    if q.track.id in added and added[q.track.id] not in guest_ids))
+        own = [hand_added(u.id) + best_first(t.id for t in u.candidate_tracks) for u in users]
+        own += [hand_added(who) for who in others]
         picked_ids: list[str] = []
         while len(picked_ids) < slots and any(own):
             for mine in own:

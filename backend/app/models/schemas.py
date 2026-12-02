@@ -37,6 +37,8 @@ class QueueItem(BaseModel):
     reasons: list[str] = Field(default_factory=list)
     votes: int = 0
     matched_users: list[str] = Field(default_factory=list)
+    # Who added it by hand: a guest's user id or "host"; "" for generated tracks and older saves.
+    added_by: str = ""
 
 class ClusterInfo(BaseModel):
     clusters: dict[str, list[str]] = Field(default_factory=dict)

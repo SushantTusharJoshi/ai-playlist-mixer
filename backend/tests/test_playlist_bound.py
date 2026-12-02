@@ -121,3 +121,38 @@ def test_the_genre_rerank_still_orders_the_bounded_playlist(client: TestClient):
         queue = PARTIES[_generate(client, genres)].queue
         by_score = sorted(queue, key=lambda q: q.score, reverse=True)
         assert [q.track.id for q in FairnessAgent().rerank(by_score)] == [q.track.id for q in queue]
+
+
+def test_one_guest_hand_adding_25_tracks_does_not_crowd_out_the_others(client: TestClient):
+    """Each kept hand-added track counts as that guest's turn, so the other guests still get theirs."""
+    code = client.post("/party/create", json={}).json()["code"]
+    keys = [client.post(f"/party/{code}/join", json={"display_name": n, "genre": g}).json()["user_key"]
+            for n, g in [("Ann", "pop"), ("Bo", "rock"), ("Cy", "edm")]]
+    mine = [f"yt-a{i:02d}0000000" for i in range(25)]
+    for tid in mine:
+        assert client.post(f"/party/{code}/add-track", headers={"X-User-Key": keys[0]},
+                           json={"id": tid, "name": tid, "artist": "x"}).json()["added"]
+    assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
+
+    queue = PARTIES[code].queue
+    ids = {q.track.id for q in queue}
+    ann, bo, cy = _own(code)
+    assert len(queue) == 25
+    assert len(bo & ids) >= 25 // 3 and len(cy & ids) >= 25 // 3  # Bo and Cy still get an even share
+    ann_tracks = (set(mine) | ann) & ids
+    assert 1 <= len(ann_tracks) <= -(-25 // 3)  # Ann's turns: at most one more than an even share
+    assert ann_tracks <= set(mine)  # Ann's turns go to the tracks she added first
+    assert all(any(r == "added by Ann" for r in q.reasons) for q in queue if q.track.id in mine)
+
+
+def test_hand_added_tracks_take_their_owners_turns_in_the_selection():
+    users = [UserProfile(id=u, display_name=u, candidate_tracks=[Track(id=f"{u}{i}", name="t", artist="x") for i in range(10)])
+             for u in ("a", "b")]
+    ranked = [_item(f"h{i}", 0.99 - i * 0.001) for i in range(10)]  # a's hand-added, all scored highest
+    ranked += [_item(f"{u}{i}", 0.5 - i * 0.001) for u in ("a", "b") for i in range(10)]
+    ranked.sort(key=lambda q: q.score, reverse=True)
+    out = select_playlist(ranked, users, keep=set(), target=10, added={f"h{i}": "a" for i in range(10)})
+    ids = [q.track.id for q in out]
+    assert sorted(i for i in ids if i.startswith("h")) == [f"h{i}" for i in range(5)]  # a's 5 turns, best first
+    assert sorted(i for i in ids if i.startswith("b")) == [f"b{i}" for i in range(5)]  # b's 5 turns
+    assert not any(i.startswith("a") for i in ids)
