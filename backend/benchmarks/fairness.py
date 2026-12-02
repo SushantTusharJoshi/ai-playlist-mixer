@@ -42,7 +42,7 @@ from app.models.schemas import QueueItem, Track, UserProfile
 MATCH = 0.55
 RESULTS = Path(__file__).resolve().parent / "results"
 
-# Guest mixes: genre per guest (7 is the app's device cap).
+# Guest mixes: genre per guest (7 was the app's guest cap when these were chosen; it is 9 now, MAX_GUESTS).
 MIXES: dict[str, list[str]] = {
     "balanced_7": ["pop", "hip hop", "rock", "edm", "latin", "jazz", "country"],
     "pop_majority": ["pop", "pop", "pop", "pop", "pop", "jazz", "country"],

@@ -18,3 +18,21 @@ export function vetoErrorMessage(err: unknown): string {
   if (detail === 'Host key required') return 'Only the device that created this party can veto';
   return detail || 'Could not veto this track. Try again.';
 }
+
+// What a guest sees when a vote is refused: the server's own sentence ("You already voted on this
+// track"), plainer words for a track that left the queue or a seat the server no longer knows.
+export function voteErrorMessage(err: unknown): string {
+  const detail = errorMessage(err, '');
+  if (detail === 'Track is not in the queue') return 'That track already left the queue';
+  if (detail === 'Join the party first') return 'Your seat was not found. Reload the page to join again.';
+  return detail || 'Could not vote. Check your connection and try again.';
+}
+
+// What a guest sees when a join is refused: the server's own short sentences ("Party is full (9 guests plus the host, 10 people)",
+// "Enter a name"), plainer words for the rest, and never the raw reply.
+export function joinErrorMessage(err: unknown): string {
+  const detail = errorMessage(err, '');
+  if (detail.startsWith('Pick from:')) return 'Pick a genre from the list, or leave it blank.';
+  if (detail === 'Party not found') return 'This party has ended or the code is wrong. Check the link with the host.';
+  return detail || 'Could not join. Check your connection and try again.';
+}

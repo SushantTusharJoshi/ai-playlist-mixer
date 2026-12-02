@@ -1,4 +1,4 @@
-"""Local stress run: ramp parties against the instrumented app until the 3-second loop degrades.
+"""Local stress run: ramp parties against the instrumented app until the 1.5-second loop degrades.
 
 Run from backend/ with the backend requirements plus psutil:
 
@@ -38,7 +38,7 @@ import psutil
 
 from app.persistence import RoomStore
 
-from .sim import Party, Rates, Simulation, percentile, summarize
+from .sim import GUESTS, Party, Rates, Simulation, percentile, summarize
 
 BACKEND = Path(__file__).resolve().parents[1]
 POLL_P95_LIMIT_MS = 1000
@@ -370,7 +370,7 @@ def _drive(n: int, args, rates: Rates, tag: str, server: Server) -> dict:
     stats = server.stats()
     shards = _collect(workers, outs)
     merged = _merge_shards(shards, args.warmup, args.warmup + args.measure)
-    step = {"parties": n, "devices": n * 8, "offered_poll_rps": round(n * 8 / rates.poll_interval, 1),
+    step = {"parties": n, "devices": n * (GUESTS + 1), "offered_poll_rps": round(n * (GUESTS + 1) / rates.poll_interval, 1),
             **{k: v for k, v in merged.items() if k != "expect"},
             "server": _server_window(stats, window_wall), "host": host,
             "llm": _llm_check(stats, time.monotonic() - t_start),
@@ -393,7 +393,7 @@ def _print_step(s: dict):
 
 
 def _rates(args) -> Rates:
-    return Rates(poll_interval=3.0, vote_every=args.vote_every, add_every=args.add_every,
+    return Rates(poll_interval=1.5, vote_every=args.vote_every, add_every=args.add_every,
                  generate_every=args.generate_every, next_every=args.next_every)
 
 

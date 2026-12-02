@@ -2,9 +2,12 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
+import { RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
+import { joinErrorMessage, voteErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
+import { MAX_GUESTS, POLL_INTERVAL_MS } from '@/lib/room';
 
 export default function PartyPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -22,7 +25,14 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [userName, setUserName] = useState('');
   const [selGenre, setSelGenre] = useState('');
   const [joining, setJoining] = useState(false);
+  const [joinMsg, setJoinMsg] = useState('');
+  // 'unknown' until the page has mounted (storage is not readable before), 'checking' only when a seat key
+  // is stored, then 'done'. A returning guest never sees the join form first; a first-time visitor never
+  // sees "Rejoining the party...".
+  const [restoring, setRestoring] = useState<'unknown' | 'checking' | 'done'>('unknown');
+  const [restoreMsg, setRestoreMsg] = useState('');
   const [voted, setVoted] = useState<Record<string, number>>({});
+  const [voteMsg, setVoteMsg] = useState('');
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [showDrop, setShowDrop] = useState(false);
@@ -31,7 +41,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const timer = useRef<any>(null);
   const dropRef = useRef<HTMLDivElement>(null);
 
-  // What it does: every 3 seconds pulls the room and changes only what changed, so playback does not restart.
+  // What it does: every 1.5 seconds pulls the room and changes only what changed, so playback does not restart.
   // Catch it: "Why polling instead of WebSockets, and how do you stop a poll from restarting the video?"
   // Card: docs/cards/polling-sync.md
   const poll = useCallback(async () => {
@@ -48,21 +58,46 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     } catch {}
   }, [code]);
 
-  // LOOP: poll now, then every 3000 ms until the page closes
+  // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
   useEffect(() => { rememberUtm(window.location.search); }, []);
-  useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
+  // A guest who reloads or comes back keeps their seat: the stored key is checked with the server.
+  // With no answer (offline, a 502 during a deploy) it says so and tries again after the next poll interval.
+  useEffect(() => {
+    let stopped = false;
+    if (!hasStoredSeat(code)) { setRestoring('done'); return; }
+    setRestoring('checking');
+    restoreWithRetry(code, api, {
+      onOffline: () => setRestoreMsg(RETRYING_MESSAGE),
+      wait: () => new Promise(r => setTimeout(r, POLL_INTERVAL_MS)),
+      stopped: () => stopped,
+    }).then(r => {
+      if (stopped) return;
+      if (typeof r === 'object') adopt(r);
+      setRestoreMsg(''); setRestoring('done');
+    });
+    return () => { stopped = true; };
+  }, [code]);
+  useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
   useEffect(() => {
     const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, []);
 
+  function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); setVoted(g.votes); }
+
   async function joinParty() {
     if (!userName.trim()) return;
-    setJoining(true);
+    setJoining(true); setJoinMsg('');
     try {
-      const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre, utm: loadUtm() }) });
-      setUserId(d.user_id); setUserKey(d.user_key || ''); poll();
-    } catch (e: any) { alert(e.message); }
+      // A key from an earlier visit is the same seat, never a new one: use it instead of joining again.
+      const back = await restoreGuest(code, api);
+      if (typeof back === 'object') { adopt(back); poll(); }
+      else if (back === 'offline') setJoinMsg('Could not reach the party. Check your connection and try again.');
+      else {
+        const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre, utm: loadUtm() }) });
+        saveUserKey(code, d.user_key || ''); setUserId(d.user_id); setUserKey(d.user_key || ''); poll();
+      }
+    } catch (e) { setJoinMsg(joinErrorMessage(e)); }
     setJoining(false);
   }
 
@@ -70,9 +105,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     if (voted[tid] === v) return;
     try {
       const d = await api(`/party/${code}/vote`, { method: 'POST', headers: { 'X-User-Key': userKey }, body: JSON.stringify({ track_id: tid, value: v }) });
-      setVoted(p => ({ ...p, [tid]: v }));
+      setVoted(p => ({ ...p, [tid]: v })); setVoteMsg('');
       if (d.queue) setQueue(d.queue);
-    } catch {}
+    } catch (e) { setVoteMsg(voteErrorMessage(e)); }
   }
 
   function onSearch(val: string) {
@@ -115,6 +150,14 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const userAdded = queue.filter(q => (q.reasons || []).some((r: string) => r.startsWith('added by')));
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
 
+  if (!userId && restoring !== 'done') {
+    return <div className="container">{restoring === 'checking' &&
+      <p role="status" style={{ color: 'var(--tx2)', textAlign: 'center', paddingTop: 50 }}>{restoreMsg || 'Rejoining the party...'}</p>}</div>;
+  }
+
+  // A stored seat key is a way back in even when the room looks full: Join checks it before joining.
+  const full = members.length >= MAX_GUESTS && !loadUserKey(code);
+
   if (!userId) {
     return (
       <div className="container">
@@ -133,10 +176,11 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
                 onClick={() => setSelGenre(selGenre === g ? '' : g)}>{g}</button>
             ))}
           </div>
-          <button className="btn btn-primary" onClick={joinParty} disabled={!userName.trim() || joining || members.length >= 7}
+          <button className="btn btn-primary" onClick={joinParty} disabled={!userName.trim() || joining || full}
             style={{ marginTop: 24, padding: '12px 36px', fontSize: 15, borderRadius: 24 }}>
-            {members.length >= 7 ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
+            {full ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
           </button>
+          {joinMsg && <p role="alert" style={{ marginTop: 14, fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{joinMsg}</p>}
         </div>
       </div>
     );
@@ -206,6 +250,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       )}
 
       {summary && <div className="summary-box">{summary}</div>}
+
+      {voteMsg && <p role="alert" style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{voteMsg}</p>}
 
       {/* Full Queue */}
       {queue.length > 0 ? (

@@ -30,7 +30,7 @@ flowchart TD
 
 ## Interviewer questions
 
-- "Can a guest still cheat?" They can rejoin for a new key, but the party holds at most 7 devices, and the boost is clamped at 5 votes.
+- "Can a guest still cheat?" They can rejoin for a new key, but the party holds at most 9 guests (10 people with the host), and the boost is clamped at 5 votes.
 - "What about switching from up to down?" Allowed: the stored choice flips and the count moves by 2.
 - "What stops votes on made-up track ids filling memory?" The endpoint rejects tracks that are not in the queue.
 

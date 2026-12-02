@@ -92,9 +92,9 @@ repeating it is rejected, switching it moves the count by 2. Only the voted
 track's score changes. Votes on tracks not in the queue are rejected. Votes now
 live on the party, so they are saved with it.
 
-Residual: a person can rejoin to get a new key, but `MAX_DEVICES = 7` caps
-that at 7 guest keys per party, so one person can move a track by at most
-8 votes, and the clamp limits the effect to 5 votes.
+Residual: a person can rejoin to get a new key, but `MAX_GUESTS = 9` caps
+that at 9 guest keys per party, so one person can move a track by at most
+10 votes (with the host key), and the clamp limits the effect to 5 votes.
 
 ### SEC-5 Prompt injection and unbounded guest text (Low, mitigated)
 
@@ -143,8 +143,8 @@ the request URL with `key=...`. Logs now show the exception type and status.
 ### SEC-8 Unbounded growth (Low, fixed)
 
 Anyone could create parties without limit and add tracks without limit, and
-every device downloads the whole queue every 3 seconds. Now `MAX_PARTIES`
-(default 500, 503 when full) and `MAX_QUEUE` (default 200 per party).
+every device downloads the whole queue every 1.5 seconds. Now `MAX_PARTIES`
+(default 140, 503 when full) and `MAX_QUEUE` (default 200 per party).
 
 ### SEC-9 `jwt_secret` default (Info, removed)
 
@@ -159,16 +159,16 @@ real secrets; `.env.example` holds placeholders only.
   billion values) drawn with `secrets.choice`. Finding a given party by
   guessing at 1,000 requests a second takes about 12.6 days on average; with
   N live parties a hit on any one of them comes about N times sooner (about
-  72 minutes at the 500-party cap). With SEC-1 and SEC-3
+  4.3 hours at the 140-party cap). With SEC-1 and SEC-3
   fixed, a guessed code only gives guest powers. Not changed.
 - CORS: an explicit origin list, not `*`; the app uses no cookies, so
   `allow_credentials` gives nothing to steal. Not changed.
 - Error leakage: FastAPI returns generic 500s; the reflected `error` from the
   OAuth callback was JSON, not HTML. Not changed beyond SEC-2.
-- `MAX_DEVICES` race: `join` checks then appends, and sync endpoints run in a
+- `MAX_GUESTS` race: `join` checks then appends, and sync endpoints run in a
   thread pool, so two joins at the same instant could both pass the check.
   Impact is one extra guest. Fixed with the persistence change, which runs
-  every state change under one lock (20 parallel joins leave exactly 7 guests
+  every state change under one lock (20 parallel joins leave exactly 9 guests
   in `tests/test_persistence.py`).
 
 ## Residual risks
@@ -176,6 +176,11 @@ real secrets; `.env.example` holds placeholders only.
 - Host key on one device: host controls work only in the browser that created
   the party (the key is in its `localStorage`). Clearing site data loses host
   control of that party.
+- Guest key on one device: a guest's seat is the user key in that browser's
+  `localStorage`. `GET /party/{code}/me` accepts only that key, never a name, so
+  nobody can take a seat by typing the same name. A guest who clears site data
+  or switches phones joins as a new member and the old seat stays taken (there
+  is no leave route).
 - Tokens at rest: Spotify tokens live in server memory only. The room-state
   file (see README, Reliability) leaves them out, so after a restart the host
   reconnects Spotify. The file does hold host and guest keys, so the volume it

@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 
 
 # Length caps keep guest-supplied text small: it is shown on every device
-# every 3 seconds and display names reach the LLM prompt.
+# every 1.5 seconds and display names reach the LLM prompt.
 class Track(BaseModel):
     id: str = Field(min_length=1, max_length=120)
     name: str = Field(max_length=300)
@@ -151,7 +151,7 @@ class UtmTags(BaseModel):
 
 class JoinRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=40)
-    genre: str = Field(max_length=40)
+    genre: str | None = Field(default="", max_length=40)  # optional: empty, null or missing joins with no genre
     utm: UtmTags | None = None
 
     @field_validator("utm", mode="before")

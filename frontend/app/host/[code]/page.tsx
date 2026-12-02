@@ -9,6 +9,7 @@ import { vetoErrorMessage } from '@/lib/errors';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
+import { POLL_INTERVAL_MS } from '@/lib/room';
 
 export default function HostPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -54,7 +55,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
     } catch {}
   }, [code]);
 
-  useEffect(() => { poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
+  useEffect(() => { poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
   useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
   useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);

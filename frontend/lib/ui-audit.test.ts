@@ -80,3 +80,17 @@ test('pages use SVG icons, not emoji glyphs', () => {
     assert.doesNotMatch(src, /\p{Extended_Pictographic}/u, `${f} has an emoji glyph`);
   }
 });
+
+// House rule: no em dashes in UI text. The admin page title had one until 2026-12-02.
+test('pages and components have no em dash', () => {
+  const files: string[] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d)) {
+      const p = join(d, e);
+      if (statSync(p).isDirectory()) walk(p); else if (/\.(tsx|ts|css)$/.test(p)) files.push(p);
+    }
+  };
+  walk(appDir);
+  assert.ok(files.length >= 5);
+  for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), /\u2014|&mdash;/, `${f} has an em dash`);
+});

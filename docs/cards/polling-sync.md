@@ -8,13 +8,13 @@ Code: `poll` in `frontend/app/party/[code]/page.tsx` (the host page has the same
 
 ## How to catch it
 
-With a handful of devices and a single server instance, a 3-second GET is simple, stateless, and survives proxies, sleep and network changes. The catch is re-rendering: only replace state that actually changed, or every poll will reset players.
+With a handful of devices and a single server instance, a 1.5-second GET is simple, stateless, and survives proxies, sleep and network changes. The catch is re-rendering: only replace state that actually changed, or every poll will reset players.
 
 ## Flowchart
 
 ```mermaid
 flowchart TD
-    A["LOOP: poll now, then every 3000 ms"] --> B["STEP: one GET returns members, queue, summary, now playing"]
+    A["LOOP: poll now, then every 1500 ms (POLL_INTERVAL_MS)"] --> B["STEP: one GET returns members, queue, summary, now playing"]
     B --> C{"DECISION: reply queue empty?"}
     C -- yes --> K["keep the queue on screen"]
     C -- no --> Q["replace the queue"]
@@ -33,8 +33,8 @@ flowchart TD
 
 ## Interviewer questions
 
-- "What does it cost?" Up to 8 devices (7 guests and the host) x 1 request per 3 s = about 2.7 requests per second per party, each returning the whole queue (capped at 200 tracks).
-- "Why not WebSockets?" They add connection state per device, reconnection logic, and sticky routing; with one instance and polling at 3 s, a vote reaches every device within 3 s, which is enough for a party.
+- "What does it cost?" Up to 10 devices (9 guests and the host) x 1 request per 1.5 s = about 6.7 requests per second per party, each returning the whole queue (capped at 200 tracks).
+- "Why not WebSockets?" They add connection state per device, reconnection logic, and sticky routing; with one instance and polling at 1.5 s, a vote reaches every device within about 2 seconds (the 1.5 s poll plus the round trip), which is enough for a party.
 - "Race between a click and a poll?" The click updates local state right away; the next poll brings the server's view, which already includes the click.
 
 ## Twists

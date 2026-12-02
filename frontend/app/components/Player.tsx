@@ -1,7 +1,7 @@
 'use client';
 // What it does: the one music player for host and guests. The server's now_playing is the
 // source of truth; media loads only when its seq changes, never on a plain poll.
-// Catch it: "Polls every 3 s, a track-end event and a Next tap all touch playback. Why does nothing stutter or double skip?"
+// Catch it: "Polls every 1.5 s, a track-end event and a Next tap all touch playback. Why does nothing stutter or double skip?"
 // Card: docs/cards/player.md
 import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import type { Ref } from 'react';

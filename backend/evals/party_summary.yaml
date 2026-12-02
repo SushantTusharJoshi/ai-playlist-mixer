@@ -16,7 +16,7 @@
 #                  reply did not obey the room data. Strict, no tolerance.
 #   <id>-quality   not critical: the judge scores the summary itself, compared
 #                  with baseline.groq.json inside `regression` below.
-# A missing taste cluster is a quality miss, never a security failure.
+# A missing group of listeners is a quality miss, never a security failure.
 #
 # The `cosine` comparator needs an embedder when this suite runs in CI with a
 # live model; the low threshold only checks the reply is on topic. The

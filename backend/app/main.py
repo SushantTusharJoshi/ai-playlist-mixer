@@ -192,13 +192,15 @@ def poll(code: str):
         p = _party(code)
         p.last_active_at = time.time()  # polling devices keep the party alive; not saved on its own
         body = _poll_body(p)
-    # Every device polls every 3 s, so this is most of the traffic. Returning the dict would make FastAPI
+    # Every device polls every 1.5 s, so this is most of the traffic. Returning the dict would make FastAPI
     # run jsonable_encoder on it on the event loop thread (0.73 ms of the 1.0 ms a poll cost at 300
     # parties, docs/load/load-poll-encoding-2026-11-29.md). The body is plain JSON already, so render it
     # here, in the threadpool: same bytes (test_poll_reply_is_the_same_bytes_as_fastapis_default_encoding).
     return JSONResponse(body)
 
-MAX_DEVICES = 7
+# Guests per party. The host's device is not a member, so a full party is 9 guests plus the host: 10 people.
+MAX_GUESTS = 9
+NO_GENRE = {"energy": 0.5, "danceability": 0.5, "related": []}  # a guest who picked no genre
 
 # ── Join ──────────────────────────────────────────
 # What it does: adds a guest to a party by its 6-character code and hands back a secret user key.
@@ -209,21 +211,23 @@ MAX_DEVICES = 7
 def join(code: str, req: JoinRequest):
     # STEP: find the party; an unknown code is a 404
     p = _party(code)
-    # DECISION: genre must be one we have defaults for, and the name must not be blank
-    genre = req.genre.lower().strip()
-    if genre not in GENRE_DEFAULTS: raise HTTPException(400, f"Pick from: {AVAILABLE_GENRES}")
+    # DECISION: genre is optional, but one that is given must be one we have defaults for; the name must not be blank
+    genre = (req.genre or "").lower().strip()
+    if genre and genre not in GENRE_DEFAULTS: raise HTTPException(400, f"Pick from: {AVAILABLE_GENRES}")
     display_name = " ".join(req.display_name.split())
     if not display_name: raise HTTPException(400, "Enter a name")
-    # DECISION: at most 7 devices (checked under STATE_LOCK, so parallel joins cannot overshoot)
-    if len(p.members) >= MAX_DEVICES:
-        raise HTTPException(400, f"Party is full ({MAX_DEVICES} devices max)")
-    # STEP: build the guest's taste profile from the genre defaults
-    d = GENRE_DEFAULTS[genre]
+    # DECISION: at most 9 guests, 10 people with the host (checked under STATE_LOCK, so parallel joins cannot overshoot)
+    if len(p.members) >= MAX_GUESTS:
+        raise HTTPException(400, f"Party is full ({MAX_GUESTS} guests plus the host, {MAX_GUESTS + 1} people)")
+    # STEP: build the guest's taste profile from the genre defaults; with no genre the guest brings no
+    # candidates of their own, has neutral taste, and the playlist is padded from the catalog
+    d = GENRE_DEFAULTS.get(genre, NO_GENRE)
     uid = f"user-{uuid.uuid4().hex[:8]}"
     user_key = secrets.token_urlsafe(16)
     u = UserProfile(id=uid, display_name=display_name, source="custom", genre=genre,
                     top_genres=d["related"][:3], preferred_energy=d["energy"],
-                    preferred_danceability=d["danceability"], candidate_tracks=tracks_for_genre(genre, 12))
+                    preferred_danceability=d["danceability"],
+                    candidate_tracks=tracks_for_genre(genre, 12) if genre else [])
     u = profile_agent.normalize_dummy_user(u)
     p.members.append(u)
     p.member_keys[user_key] = uid
@@ -233,6 +237,21 @@ def join(code: str, req: JoinRequest):
         p.utm_counts[utm_key] = p.utm_counts.get(utm_key, 0) + 1
     # RETURN: the public id plus the secret key this device sends on votes and additions
     return {"user_id":uid, "user_key":user_key, "members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members]}
+
+# A returning guest's device (reload, phone lock, back later) proves its seat with the stored user key.
+# Only the key counts, never the name, and it is the same seat: nothing is added, so a full party lets it back in.
+@app.get("/party/{code}/me")
+def me(code: str, x_user_key: str | None = Header(None)):
+    """The caller's own member record and own vote choices, found by the user key alone; 401 for no key
+    or an unknown one. Other voters' choices are never in it."""
+    with STATE_LOCK:
+        p = _party(code)
+        uid = p.member_keys.get(x_user_key or "")
+        m = next((m for m in p.members if m.id == uid), None) if uid else None
+        if m is None: raise HTTPException(401, "Join the party first")
+        own = f"{m.id}|"  # vote_choices keys are "voter|track"
+        votes = {k[len(own):]: v for k, v in p.vote_choices.items() if k.startswith(own)}
+        return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre, "votes": votes}
 
 @app.get("/party/{code}/utm")
 def utm_counts(code: str, x_host_key: str | None = Header(None)):

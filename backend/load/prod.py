@@ -3,7 +3,7 @@
     cd backend
     python -m load.prod --out /tmp/load/prod.json            # defaults: 2 parties, 300 s
 
-- At most 2 parties of 8 devices (host + 7 guests), each polling every 3 s, for at most 5 minutes.
+- At most 2 parties of 10 devices (host + 9 guests), each polling every 1.5 s, for at most 5 minutes.
 - Parties are named "LOAD TEST ..." so they are easy to tell apart from real ones.
 - Generate is never sent (it is the only route that can call the LLM), nor /next, /play or /search.
 - Each party gets 2 test tracks (so there is something to vote on) and at most 5 votes.
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import httpx
 
-from .sim import Party, Rates, Simulation, percentile, summarize
+from .sim import GUESTS, Party, Rates, Simulation, percentile, summarize
 
 PRODUCTION = "https://ai-playlist-mixer-production.up.railway.app"
 MAX_PARTIES = 2
@@ -57,7 +57,7 @@ def _guard(stop_reason: dict):
 async def run(base_url: str, parties: int, duration_s: float) -> dict:
     parties = min(parties, MAX_PARTIES)
     duration_s = min(duration_s, MAX_DURATION_S)
-    rates = Rates(poll_interval=3.0, vote_every=120.0, add_every=None, generate_every=None, next_every=None,
+    rates = Rates(poll_interval=1.5, vote_every=120.0, add_every=None, generate_every=None, next_every=None,
                   max_votes_per_party=VOTES_PER_PARTY, youtube_ids=False)
     day = time.strftime("%Y-%m-%d")
     sim = Simulation(base_url, [Party(label=f"{day} owner-approved, party {i + 1} of {parties}")
@@ -93,7 +93,7 @@ async def run(base_url: str, parties: int, duration_s: float) -> dict:
                             "poll_p95_ms": w["routes"].get("poll", {}).get("p95_ms")})
     return {
         "target": base_url, "started_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started_wall)),
-        "parties_created": created, "party_codes": [p.code for p in sim.parties], "devices_per_party": 8,
+        "parties_created": created, "party_codes": [p.code for p in sim.parties], "devices_per_party": GUESTS + 1,
         "duration_cap_s": duration_s, "ran_s": round(ran_s, 1), "auto_stop": stop_reason["reason"],
         "health_before": health, "health_body": health_body,
         "setup": summarize(samples, -1e18, t0), "traffic": summarize(samples, t0, t0 + ran_s + 60),
