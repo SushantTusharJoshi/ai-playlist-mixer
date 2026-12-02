@@ -85,11 +85,21 @@ def test_hand_added_tracks_are_kept_and_count_toward_the_size(client: TestClient
     assert len(ids) == 25 and set(added) <= set(ids)
 
 
-def test_more_hand_added_tracks_than_the_size_are_all_kept():
-    ranked = [_item(f"h{i}", 0.5) for i in range(32)] + [_item("g", 0.9)]
+def test_always_kept_tracks_stay_even_past_the_size():
+    """`keep` (Generate passes the now-playing track) is never trimmed, even when it alone exceeds the size."""
+    keep = {f"k{i}" for i in range(32)}
+    ranked = [_item(f"k{i}", 0.5) for i in range(32)] + [_item("g", 0.9)]
     users = [UserProfile(id="u", display_name="U", candidate_tracks=[Track(id="g", name="g", artist="x")])]
-    out = select_playlist(ranked, users, keep={f"h{i}" for i in range(32)}, target=25)
+    out = select_playlist(ranked, users, keep=keep, target=25)
     assert len(out) == 32 and "g" not in {q.track.id for q in out}
+    assert {q.track.id for q in out} == keep
+
+    # What Generate does: one playing track, scored lowest, against 30 better candidates.
+    users = [UserProfile(id="u", display_name="U", candidate_tracks=[Track(id=f"c{i}", name="c", artist="x") for i in range(30)])]
+    ranked = [_item(f"c{i}", 0.9 - i * 0.01) for i in range(30)] + [_item("np", 0.01)]
+    ids = [q.track.id for q in select_playlist(ranked, users, keep={"np"}, target=25)]
+    assert len(ids) == 25 and "np" in ids
+    assert set(ids) - {"np"} == {f"c{i}" for i in range(24)}  # the playing track takes one slot of 25
 
 
 def test_the_size_is_configurable(client: TestClient, monkeypatch):
@@ -156,3 +166,25 @@ def test_hand_added_tracks_take_their_owners_turns_in_the_selection():
     assert sorted(i for i in ids if i.startswith("h")) == [f"h{i}" for i in range(5)]  # a's 5 turns, best first
     assert sorted(i for i in ids if i.startswith("b")) == [f"b{i}" for i in range(5)]  # b's 5 turns
     assert not any(i.startswith("a") for i in ids)
+
+
+def test_older_saves_without_added_by_find_the_owner_by_the_credit_name(client: TestClient):
+    """Queue items saved before added_by existed: the "added by <name>" credit picks the guest whose turns they take."""
+    code = client.post("/party/create", json={}).json()["code"]
+    keys = [client.post(f"/party/{code}/join", json={"display_name": n, "genre": g}).json()["user_key"]
+            for n, g in [("Ann", "pop"), ("Bo", "rock"), ("Cy", "edm")]]
+    mine = [f"yt-o{i:02d}0000000" for i in range(25)]
+    for tid in mine:
+        client.post(f"/party/{code}/add-track", headers={"X-User-Key": keys[0]}, json={"id": tid, "name": tid, "artist": "x"})
+    for q in PARTIES[code].queue:
+        assert q.added_by.startswith("user-")
+        q.added_by = ""  # as an older save would have it
+    assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
+
+    ids = {q.track.id for q in PARTIES[code].queue}
+    ann, bo, cy = _own(code)
+    ann_tracks = (set(mine) | ann) & ids
+    # Matched to Ann, her hand-added tracks fill Ann's own turns (a name not matched to a guest would
+    # get turns of its own on top of Ann's).
+    assert 1 <= len(ann_tracks) <= -(-25 // 3) and ann_tracks <= set(mine)
+    assert len(bo & ids) >= 25 // 3 and len(cy & ids) >= 25 // 3
