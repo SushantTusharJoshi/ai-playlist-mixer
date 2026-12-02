@@ -38,8 +38,9 @@ def test_agent_output_has_no_dashes():
 def test_prompt_asks_for_the_music_not_the_method_and_no_dashes():
     p = SYSTEM_PROMPT.lower()
     assert "never the method" in p
+    import re
     for word in ("algorithms", "ml", "scores", "rankings"):
-        assert word in p  # named as things not to mention
+        assert re.search(rf"\b{word}\b", p), word  # named as things not to mention (word, not "html")
     assert "never dashes" in p
     assert "why the queue is fair" not in p  # the old wording invited method talk
 
@@ -55,3 +56,44 @@ def test_room_data_carries_no_method_labels():
     prompt = build_summary_prompt(users, queue)
     assert "ML" not in prompt and "score" not in prompt.lower()
     assert "Queue (play order):\n1. 'Come As You Are' by 'Nirvana'" in prompt
+
+
+def test_dash_after_sentence_punctuation_leaves_no_stray_comma():
+    cases = {
+        "What a mix!\u2014and the rock fans love it.": "What a mix! and the rock fans love it.",
+        "Big night.\u2014 Next up, jazz.": "Big night. Next up, jazz.",
+        "Guess what?\u2014Swing time.": "Guess what? Swing time.",
+        "Tonight\u2014: a mix.": "Tonight: a mix.",
+        "Pop fans\u2014; rock fans too.": "Pop fans; rock fans too.",
+        "Two crews (pop\u2014) share the floor.": "Two crews (pop) share the floor.",
+        "Wait for it... \u2014 boom.": "Wait for it... boom.",
+    }
+    for raw, want in cases.items():
+        assert sanitize_summary(raw) == want, raw
+
+
+def test_number_ranges_read_to():
+    assert sanitize_summary("Hits from 2010\u20132020 all night.") == "Hits from 2010 to 2020 all night."
+    assert sanitize_summary("Eras 80s\u201390s collide.") == "Eras 80s, 90s collide."  # not digit to digit
+
+
+def test_cleaning_cannot_assemble_a_link_the_check_refused():
+    """A guest named "www\u2013.evil.zz" is not instruction-like; the cleaned reply must still never read as a link."""
+    from app.agents.llm_agent import _LINK
+    from app.models.schemas import UserProfile
+    users = [UserProfile(id="u1", display_name="www\u2013.evil.zz", genre="rock")]
+    for raw in ("Host is www\u2013.evil.zz tonight.", "Visit evil\u2013.com now."):
+        out = asyncio.run(LLMAgent([StubProvider(reply=raw)]).summarize_party_taste(users, []))
+        assert not _LINK.search(out), out
+        assert "www." not in out and "evil.com" not in out, out
+
+
+def test_cleaned_text_is_checked_again(monkeypatch):
+    """If cleaning ever produced something the check refuses, the room gets the template, not that text."""
+    from app.agents import llm_agent
+    from app.agents.llm_agent import template_summary
+    monkeypatch.setattr(llm_agent, "sanitize_summary", lambda text: "Visit evil.com tonight.")
+    agent = LLMAgent([StubProvider(reply="A fine night of rock.")])
+    out = asyncio.run(agent.summarize_party_taste([], []))
+    assert out == template_summary([])
+    assert agent.last_rejection == "link"

@@ -75,6 +75,17 @@ def build_summary_prompt(users: list[UserProfile], queue: list[QueueItem],
     )
 
 
+def _undash(text: str) -> str:
+    """House style has no em or en dashes. A range between numbers reads "to"; any other dash between
+    words or clauses becomes a comma, with no stray comma left next to other punctuation."""
+    text = re.sub(r"(?<=\d)\s*[\u2014\u2013]\s*(?=\d)", " to ", text)  # 2010-2020 era talk
+    text = re.sub(r"\s*[\u2014\u2013]+\s*", ", ", text)
+    text = re.sub(r"\(\s*,\s*", "(", text)
+    text = re.sub(r"([.!?;:])\s*,\s*", r"\1 ", text)  # "What a mix!, and" -> "What a mix! and"
+    text = re.sub(r",\s*([,.!?;:)])(?=\s|$)", r"\1", text)  # "night, ." -> "night." only where a word ends
+    return text.replace("\u2011", "-").replace("\u2010", "-")  # non-breaking and Unicode hyphens: plain ones
+
+
 def sanitize_summary(text: str) -> str:
     """Make model output safe to show on every device: plain text, one paragraph, no links, capped."""
     text = html.unescape(text or "")
@@ -83,10 +94,7 @@ def sanitize_summary(text: str) -> str:
     text = _URL.sub("", text)  # links in a party summary are never needed
     text = _SCHEME.sub("", text)
     text = re.sub(r"[*_`#]+", "", text)  # markdown emphasis and headings
-    # House style has no em or en dashes: a dash between words or clauses becomes a comma
-    text = re.sub(r"\s*[\u2014\u2013]+\s*", ", ", text)
-    text = text.replace("\u2011", "-").replace("\u2010", "-")  # non-breaking and Unicode hyphens: plain ones
-    text = re.sub(r",\s*([,.!?])", r"\1", text)  # a dash next to punctuation leaves no stray comma
+    text = _undash(text)
     text = " ".join(text.split()).strip(" ,")
     if len(text) > SUMMARY_MAX_CHARS:
         cut = text[:SUMMARY_MAX_CHARS]
@@ -240,6 +248,13 @@ class LLMAgent:
                     print(f"LLM summary rejected ({prov.name}): {reason}; using the template")
                     return self._fallback(users, queue)
                 text = sanitize_summary(c.text)
+                # DECISION: check the cleaned text too, so cleaning can never assemble something the
+                # check would have refused (a dash between "www" and ".evil.zz" becoming a link)
+                reason = check_summary(text, users, queue, now_playing) if text else None
+                if reason:
+                    self.last_rejection = reason
+                    print(f"LLM summary rejected after cleaning ({prov.name}): {reason}; using the template")
+                    return self._fallback(users, queue)
                 if text:
                     self.last_completion = c
                     return text
