@@ -15,10 +15,10 @@ from app import playback
 from app.agents.fairness_agent import FairnessAgent, reorder_after_vote
 from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key
 from app.agents.profile_agent import ProfileAgent
-from app.agents.ranking_agent import RankingAgent
+from app.agents.ranking_agent import RankingAgent, playlist_target, select_playlist
 from app.agents.voting_agent import VotingAgent, vote_boost
 from app.config import settings
-from app.data import AVAILABLE_GENRES, GENRE_DEFAULTS, PARTIES, tracks_for_genre
+from app.data import AVAILABLE_GENRES, GENRE_DEFAULTS, PARTIES, TRACK_CATALOG, tracks_for_genre
 from app.ml.features import cluster_guests, user_similarity_matrix
 from app.models.schemas import (
     ClusterInfo,
@@ -258,15 +258,22 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
 
         votes = voting_agent.get_votes(p)
         # Tracks guests added by hand are not in anyone's candidate pool: rank them with the rest
-        # instead of dropping them, and keep their source and "added by" credit.
+        # instead of dropping them, and keep their source and "added by" credit. A catalog track
+        # with no credit was padding from an earlier Generate: it competes again like any candidate.
         pool = {t.id for u in p.members for t in u.candidate_tracks}
-        added = {q.track.id: q for q in p.queue if q.track.id not in pool}
-        p.queue = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()],
-                                     skips=p.skips)
-        for item in p.queue:
+        added = {q.track.id: q for q in p.queue if q.track.id not in pool
+                 and (q.track.id not in TRACK_CATALOG or any(r.startswith(ADDED_REASONS) for r in q.reasons))}
+        # The catalog is the padding source when guests bring fewer tracks than the playlist size.
+        padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool and tid not in added]
+        ranked = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()] + padding,
+                                    skips=p.skips)
+        for item in ranked:
             if item.track.id in added:
                 credit = [r for r in added[item.track.id].reasons if r.startswith(ADDED_REASONS)]
                 item.reasons = credit + item.reasons
+        # 20 to 30 tracks (default 25): hand-added and now-playing tracks stay; pad or trim fairly
+        keep = set(added) | ({p.now_playing.track_id} if p.now_playing.track_id else set())
+        p.queue = select_playlist(ranked, p.members, keep, playlist_target(settings.playlist_size))
         p.queue = fairness_agent.rerank(p.queue)
 
         cr = cluster_guests(p.members)

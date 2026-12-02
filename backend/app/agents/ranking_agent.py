@@ -70,3 +70,53 @@ class RankingAgent:
 
         # RETURN: best score first (the genre rerank runs after this)
         return sorted(queue, key=lambda x: x.score, reverse=True)
+
+
+PLAYLIST_MIN, PLAYLIST_MAX = 20, 30
+PADDED_REASON = "picked to fill the playlist"
+
+
+def playlist_target(size: int) -> int:
+    """The configured playlist size, kept between 20 and 30 tracks."""
+    return min(max(size, PLAYLIST_MIN), PLAYLIST_MAX)
+
+
+def select_playlist(ranked: list[QueueItem], users: list[UserProfile], keep: set[str],
+                    target: int) -> list[QueueItem]:
+    """Choose `target` tracks from `ranked` (best score first), returned best score first.
+
+    - Tracks in `keep` (hand-added, now playing) always stay and count toward the target.
+    - Few: every guest-provided track goes in, then the best-scored other candidates pad it.
+    - Many: guests take turns (join order), each taking their best-scored remaining own track,
+      so every guest gets an even share before anyone gets more.
+    """
+    # STEP: the tracks that always stay
+    chosen = [q for q in ranked if q.track.id in keep]
+    taken = {q.track.id for q in chosen}
+    slots = target - len(chosen)
+    if slots <= 0:
+        return chosen
+    provided = {t.id for u in users for t in u.candidate_tracks}
+    pool = [q for q in ranked if q.track.id in provided and q.track.id not in taken]
+    # DECISION: guests gave few tracks, so take them all and pad with the best of the rest
+    if len(pool) <= slots:
+        padding = [q for q in ranked if q.track.id not in provided and q.track.id not in taken]
+        padding = padding[:slots - len(pool)]
+        for q in padding:
+            q.reasons = q.reasons + [PADDED_REASON]
+        picked = pool + padding
+    else:
+        # LOOP: guests gave many, so take turns: each guest's best remaining own track per round
+        order = {q.track.id: i for i, q in enumerate(pool)}
+        own = [sorted((t.id for t in u.candidate_tracks if t.id in order), key=order.__getitem__) for u in users]
+        picked_ids: list[str] = []
+        while len(picked_ids) < slots and any(own):
+            for mine in own:
+                while mine and mine[0] in taken:
+                    mine.pop(0)
+                if mine and len(picked_ids) < slots:
+                    taken.add(mine[0])
+                    picked_ids.append(mine.pop(0))
+        picked = [pool[order[i]] for i in picked_ids]
+    # RETURN: best score first, so the genre rerank sees the same order as before
+    return sorted(chosen + picked, key=lambda x: x.score, reverse=True)

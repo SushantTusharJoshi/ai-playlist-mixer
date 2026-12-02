@@ -54,9 +54,10 @@ No architecture image existed in the repository before this README; the diagram 
 ## How fairness works
 
 1. Rank for the room (`RankingAgent.rank`). Every guest's candidate tracks are pooled, together with the tracks guests added to the queue themselves (so Generate never drops them; they keep their source and their "added by" credit). Each track gets `0.55 x average affinity + 0.30 x coverage + 0.10 x popularity + vote boost - skip penalty`, where affinity per guest is 50% genre overlap, 25% energy closeness, 20% danceability closeness and 5% popularity, coverage is the share of guests with affinity of at least 0.55, and the vote boost is 0.04 per net vote, capped at 5 votes either way.
-2. Spread genres (`FairnessAgent.rerank`). Walk the ranked list and, at each turn, take the best track that shares no genre with the two tracks before it; if none qualifies, take the best one anyway.
-3. Votes. Each joined guest holds one up or down choice per track. A vote moves only that track's score, then the queue is sorted and the same genre rerank runs again.
-4. Skips. When the host taps Next on a playing track, the party records a skip (track id, source, who pressed it, time); a track that ends or fails to load is not a skip. The next Generate Queue takes 0.06 off that track per skip (at most 2 counted) and 0.015 off every track that shares its genre (per skipped track in the track's most-skipped genre, at most 4 counted), so the room's taste adapts without skips outweighing it: the most a track can lose is 0.18, less than five votes. Skips belong to one party, are saved with it, and survive a restart (`backend/tests/test_skips.py`).
+2. Fit 20 to 30 tracks (`select_playlist`). Generate Queue aims for `PLAYLIST_SIZE` tracks (default 25; a value outside 20 to 30 is clamped). Tracks guests added by hand and the track playing now always stay and count toward it. If the guests' candidates are fewer than the size, all of them go in and the best-scored tracks from the rest of the catalog pad the list (marked "picked to fill the playlist"). If there are more, guests take turns in join order, each taking their best-scored remaining track, so every guest gets an even share before anyone gets more; a score-only cut could hand every slot to the guests whose taste overlaps most. If hand-added tracks alone exceed the size, they are all kept and nothing is generated on top.
+3. Spread genres (`FairnessAgent.rerank`). Walk the ranked list and, at each turn, take the best track that shares no genre with the two tracks before it; if none qualifies, take the best one anyway.
+4. Votes. Each joined guest holds one up or down choice per track. A vote moves only that track's score, then the queue is sorted and the same genre rerank runs again.
+5. Skips. When the host taps Next on a playing track, the party records a skip (track id, source, who pressed it, time); a track that ends or fails to load is not a skip. The next Generate Queue takes 0.06 off that track per skip (at most 2 counted) and 0.015 off every track that shares its genre (per skipped track in the track's most-skipped genre, at most 4 counted), so the room's taste adapts without skips outweighing it: the most a track can lose is 0.18, less than five votes. Skips belong to one party, are saved with it, and survive a restart (`backend/tests/test_skips.py`).
 
 ### Benchmark
 
@@ -77,7 +78,7 @@ All mixes, mean of per-mix means, first 20 plays:
 | current_after_vote | 0.44 | 0.149 | 0.17 | 6.9 | 0.42 | 11.3 | 1.5 | 0.686 |
 | after_vote_sort_only | 0.37 | 0.193 | 0.58 | 12.2 | 0.29 | 10.5 | 6.3 | 0.454 |
 
-`current` is what Generate Queue does. A guest counts as served by a play when their affinity for it is at least 0.55. Latency was measured on one laptop and is only useful for comparing rows.
+`current` is rank plus rerank over every candidate, what Generate Queue did before the 20 to 30 track bound; the benchmark was not re-run for the bound. A guest counts as served by a play when their affinity for it is at least 0.55. Latency was measured on one laptop and is only useful for comparing rows.
 
 What the numbers say:
 

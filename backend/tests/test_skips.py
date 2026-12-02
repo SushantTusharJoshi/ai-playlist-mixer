@@ -14,9 +14,9 @@ from tests.conftest import host_headers
 YT = {"id": "yt-dQw4w9WgXcQ", "name": "Video", "artist": "Someone", "genres": ["funk"]}
 
 
-def _party(client: TestClient) -> str:
+def _party(client: TestClient, genres: tuple[str, ...] = ("pop", "rock", "edm")) -> str:
     code = client.post("/party/create", json={}).json()["code"]
-    for name, genre in [("Ann", "pop"), ("Bo", "rock"), ("Cy", "edm")]:
+    for name, genre in zip(["Ann", "Bo", "Cy"][:len(genres)], genres, strict=True):
         assert client.post(f"/party/{code}/join", json={"display_name": name, "genre": genre}).status_code == 200
     assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
     return code
@@ -97,7 +97,9 @@ def test_guests_cannot_record_skips(client: TestClient):
 # ── ranking ────────────────────────────────────────
 
 def test_a_skipped_track_moves_down_and_its_genre_loses_a_little(client: TestClient):
-    code = _party(client)
+    # Two guests bring 24 tracks, under the 25-track playlist, so no guest track is trimmed and each
+    # one can be compared before and after; only the one padding slot may change.
+    code = _party(client, ("pop", "rock"))
     before_ids, before = _ids(code), _scores(code)
     target = before_ids[1]
     target_genres = {g.lower() for g in PARTIES[code].queue[1].track.genres}
@@ -109,12 +111,15 @@ def test_a_skipped_track_moves_down_and_its_genre_loses_a_little(client: TestCli
     assert after_ids.index(target) > before_ids.index(target)
     near = {"abs": 2e-4}  # scores are stored rounded to 4 places
     assert before[target] - after[target] == pytest.approx(SKIP_TRACK_WEIGHT + SKIP_GENRE_WEIGHT, **near)
+    compared = 0
     for q in PARTIES[code].queue:
-        if q.track.id == target:
+        if q.track.id == target or q.track.id not in before:
             continue
+        compared += 1
         shares = bool({g.lower() for g in q.track.genres} & target_genres)
         lost = before[q.track.id] - after[q.track.id]
         assert lost == pytest.approx(SKIP_GENRE_WEIGHT if shares else 0, **near), q.track.id  # lighter, only that genre
+    assert compared >= 23  # every guest track but the skipped one
 
 
 def test_skips_stay_inside_their_party(client: TestClient):
