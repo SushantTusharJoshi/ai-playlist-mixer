@@ -38,7 +38,7 @@ flowchart TD
 
 ## Interviewer questions
 
-- "What is in the key?" Guests with their genre and energy, the top 8 tracks in order with scores, and now playing. A vote that does not change the top 8 makes no call (tested).
+- "What is in the key?" Guests with their genre and energy, the top 8 tracks in order (no scores since Dec 2, 2026), and now playing. A vote that does not change the top 8 makes no call (tested).
 - "What is the worst case?" One call per party per 30 s: 120 calls per party-hour. The cost test drives 200 clicks over 10 simulated minutes and stays within ceil(600 / 30) + 1.
 - "What if Groq is down?" The next provider is tried, then a template summary.
 - "What if the model obeys a guest name anyway?" The live gate measures the raw reply, so it shows how often the prompt alone holds. In production, `check_summary` catches the common tells (quoted name, reused words, reversed words, markup, links) and shows the template. It is a heuristic: a paraphrase with none of the name's words passes, which is why the prompt rules stay first. Tracks from the built-in catalog, with the catalog's own title and artist, are not checked: "Come As You Are" matched the instruction pattern and threw away good summaries on production (Dec 2, 2026). The template names the guest count and their picked genres, nothing typed by a guest.
