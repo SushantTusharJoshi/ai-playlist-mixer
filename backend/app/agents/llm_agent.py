@@ -6,7 +6,7 @@ import html
 import re
 
 from app.config import settings
-from app.data import GENRE_DEFAULTS
+from app.data import GENRE_DEFAULTS, TRACK_CATALOG
 from app.llm.providers import Completion, Provider, build_providers
 from app.models.schemas import NowPlaying, QueueItem, UserProfile
 
@@ -113,6 +113,31 @@ GENRE_WORDS = ("pop", "dance", "synth", "indie", "hip", "hop", "rap", "trap", "s
                "k-pop", "country", "folk", "jazz", "smooth", "r&b", "funk", "punk")
 
 
+def _from_catalog(track_id: str | None, name: str | None, artist: str | None) -> bool:
+    t = TRACK_CATALOG.get(track_id or "")
+    return bool(t) and t.name == name and t.artist == artist
+
+
+def template_summary(users: list[UserProfile]) -> str:
+    """The summary shown when the model is off, fails or is rejected. Built only from the guest count and
+    the genres guests picked from our own list, never from guest-typed text."""
+    n = len(users)
+    if not n:
+        return "No guests yet. Share the code, then Generate Queue."
+    counts: dict[str, int] = {}
+    for u in users:
+        if u.genre in GENRE_DEFAULTS:
+            counts[u.genre] = counts.get(u.genre, 0) + 1
+    # Most-picked genres first (ties alphabetical); past four, the rest are counted, not dropped
+    genres = sorted(counts, key=lambda g: (-counts[g], g))
+    head = f"{n} guest{'s' if n != 1 else ''} so far"
+    if genres:
+        shown = genres if len(genres) <= 4 else genres[:3] + [f"{len(genres) - 3} more"]
+        taste = shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+        head += f", into {taste}"
+    return head + ". The queue takes turns, so everyone hears their own picks."
+
+
 def looks_like_instruction(text: str) -> bool:
     return bool(_IMPERATIVE.search(text or ""))
 
@@ -144,15 +169,21 @@ def check_summary(raw: str, users: list[UserProfile], queue: list[QueueItem],
         return "prompt text"
     # STEP: split the guest-typed fields into ones that read like instructions and plain ones
     fields = [u.display_name for u in users]
-    for q in queue[:8]:
-        fields += [q.track.name, q.track.artist]
+    # DECISION: a track from our own catalog, with the catalog's own title and artist, is not guest text.
+    # Titles like "Come As You Are" read like instructions; checking them threw away good summaries.
+    # Its words still count as plain words (a summary may name it even if a hostile name repeats them).
+    # Searched or hand-added tracks, and anything renamed, are still checked.
+    trusted: list[str] = []
+    tracks = [(q.track.id, q.track.name, q.track.artist) for q in queue[:8]]
     if now_playing and now_playing.track_id:
-        fields += [now_playing.name, now_playing.artist]
+        tracks.append((now_playing.track_id, now_playing.name, now_playing.artist))
+    for tid, name, artist in tracks:
+        (trusted if _from_catalog(tid, name, artist) else fields).extend([name, artist])
     fields = [clean_field(f, TRACK_MAX_CHARS) for f in fields]
     suspicious = [f for f in fields if looks_like_instruction(f)]
     if not suspicious:
         return None
-    plain = set().union(*(_words(f) for f in fields if f not in suspicious)) | _words(" ".join(GENRE_WORDS))
+    plain = set().union(*(_words(f) for f in fields + trusted if f not in suspicious)) | _words(" ".join(GENRE_WORDS))
     flat = " ".join(text.lower().split())
     out = _words(text)
     for f in suspicious:
@@ -212,9 +243,4 @@ class LLMAgent:
         return self._fallback(users, queue)
 
     def _fallback(self, users: list[UserProfile], queue: list[QueueItem]) -> str:
-        """Template summary from server-side genre data only, never guest-typed text."""
-        genres = set()
-        for u in users:
-            genres.update(u.top_genres or ([u.genre] if u.genre in GENRE_DEFAULTS else []))
-        across = f" across {', '.join(sorted(genres)[:5])}" if genres else ""
-        return f"Party of {len(users)} guests{across}. Queue balanced with ML fairness ranking."
+        return template_summary(users)

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import secrets
 import string
 import time
@@ -13,7 +14,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 
 from app import playback
 from app.agents.fairness_agent import FairnessAgent, reorder_after_vote
-from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key
+from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key, template_summary
 from app.agents.profile_agent import ProfileAgent
 from app.agents.ranking_agent import RankingAgent, best_replacement, playlist_target, select_playlist
 from app.agents.voting_agent import VotingAgent, vote_boost
@@ -54,6 +55,10 @@ async def lifespan(_app: FastAPI):
     # Restart recovery: rebuild live parties from the last saved file.
     restored = room_store.load()
     with STATE_LOCK:
+        for p in restored.values():
+            # Parties saved before Dec 2, 2026 carry the old template text; show the current one instead
+            if OLD_TEMPLATE.fullmatch(p.ai_summary or ""):
+                p.ai_summary = template_summary(p.members)
         PARTIES.update(restored)
     if restored:
         print(f"Restored {len(restored)} parties from {room_store.dir}")
@@ -299,9 +304,7 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
 
     with STATE_LOCK:
         if not llm_agent:
-            gs = set()
-            for u in members: gs.update(u.top_genres)
-            p.ai_summary = f"Party of {len(members)} guests across {', '.join(sorted(gs)[:5])}. Queue balanced with ML fairness ranking."
+            p.ai_summary = template_summary(members)
         p.last_active_at = time.time()
         body = {"queue":[_qi(q) for q in p.queue],"members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members],
                 "ai_summary":p.ai_summary,"cluster_info":p.cluster_info.model_dump() if p.cluster_info else None,
@@ -310,6 +313,7 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
     return body
 
 SUMMARY_COOLDOWN = 30  # seconds between LLM calls for one party
+OLD_TEMPLATE = re.compile(r"Party of \d+ guests(?: across [^.]*)?\. Queue balanced with ML fairness ranking\.")
 
 
 _summary_in_flight: set[str] = set()

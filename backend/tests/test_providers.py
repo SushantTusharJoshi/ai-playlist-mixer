@@ -134,5 +134,5 @@ def test_app_runs_with_no_aws_keys(tmp_path):
     result = json.loads(out.stdout.strip().splitlines()[-1])
     assert result["status"] == 200
     assert result["providers"] == []
-    assert result["summary"].startswith("Party of 1 guests")
+    assert result["summary"].startswith("1 guest so far")
     assert result["boto3"] is False
