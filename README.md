@@ -219,6 +219,8 @@ Interview-critical functions carry a header (`What it does`, `Catch it`, `Card`)
 
 Party and host pages are private links: they send `noindex` in both a meta tag and an `X-Robots-Tag` header, so search engines do not list them.
 
+Join QR code. The host page shows a QR code for the join link next to Share Link, with the link also shown as text. The QR is drawn in the browser with `qrcode-generator` (MIT, no dependencies), so the party code is never sent to a QR service or any other third party.
+
 ## About the coder
 
 Built by [Sushant Joshi](https://github.com/SushantTusharJoshi), an AI engineer. The party-summary eval gate uses

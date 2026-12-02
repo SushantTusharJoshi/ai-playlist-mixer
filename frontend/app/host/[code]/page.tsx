@@ -3,6 +3,8 @@ import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api, hostHeaders, loadHostKey } from '@/lib/api';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
+import JoinQr from '@/app/components/JoinQr';
+import { joinUrl } from '@/lib/join-qr';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
@@ -14,6 +16,8 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const [summary, setSummary] = useState('');
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [origin, setOrigin] = useState('');  // set after mount: the server render has no window
+  const [showQr, setShowQr] = useState(true);
   const [hasSpotify, setHasSpotify] = useState(false);
   const [canResolve, setCanResolve] = useState(false);
   const [sq, setSq] = useState('');
@@ -50,6 +54,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
 
   useEffect(() => { poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
   useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
+  useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
 
   function onSearch(val: string) { setSq(val); if (searchTimer.current) clearTimeout(searchTimer.current); if (!val.trim()) { setResults([]); setShowDrop(false); return; } searchTimer.current = setTimeout(async () => { try { const d = await api('/search', { method: 'POST', body: JSON.stringify({ query: val.trim(), limit: 10 }) }); setResults(d.results || []); setSrc(d.source || ''); setShowDrop(true); } catch {} }, 300); }
@@ -75,10 +80,13 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
           {isHost === false && <span style={{ fontSize: 12, color: 'var(--tx2)' }}>Host controls work only on the device that created this party</span>}
           {!hasSpotify && isHost && <button className="btn btn-spotify" onClick={connectSpotify}>Connect Spotify</button>}
           {hasSpotify && <span style={{ padding: '6px 12px', background: 'var(--gnd)', color: 'var(--gn)', borderRadius: 6, fontSize: 12, fontWeight: 600 }}>Spotify connected</span>}
-          <button className="btn btn-sm btn-secondary" onClick={() => { navigator.clipboard.writeText(`${window.location.origin}/party/${code}`); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? 'Copied!' : 'Share Link'}</button>
+          <button className="btn btn-sm btn-secondary" onClick={() => { navigator.clipboard.writeText(joinUrl(window.location.origin, code)); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>{copied ? 'Copied!' : 'Share Link'}</button>
+          <button className="btn btn-sm btn-secondary" onClick={() => setShowQr(v => !v)} aria-expanded={showQr} aria-controls="join-qr">{showQr ? 'Hide QR' : 'Show QR'}</button>
           <button className="btn btn-sm btn-primary" onClick={genQueue} disabled={generating || members.length === 0 || cooldown > 0}>{generating ? 'Generating...' : cooldown > 0 ? `Wait ${cooldown}s` : 'Generate Queue'}</button>
         </div>
       </div>
+
+      {showQr && origin && <div className="card" id="join-qr"><div className="card-title">Join with a QR code</div><JoinQr url={joinUrl(origin, code)} code={code} /></div>}
 
       <div className="card"><div className="card-title">Listeners ({members.length})</div>
         {members.length === 0 ? <p style={{ color: 'var(--tx2)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
