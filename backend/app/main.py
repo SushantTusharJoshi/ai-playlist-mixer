@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import secrets
 import string
 import time
@@ -54,6 +55,10 @@ async def lifespan(_app: FastAPI):
     # Restart recovery: rebuild live parties from the last saved file.
     restored = room_store.load()
     with STATE_LOCK:
+        for p in restored.values():
+            # Parties saved before Dec 2, 2026 carry the old template text; show the current one instead
+            if OLD_TEMPLATE.fullmatch(p.ai_summary or ""):
+                p.ai_summary = template_summary(p.members)
         PARTIES.update(restored)
     if restored:
         print(f"Restored {len(restored)} parties from {room_store.dir}")
@@ -308,6 +313,7 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
     return body
 
 SUMMARY_COOLDOWN = 30  # seconds between LLM calls for one party
+OLD_TEMPLATE = re.compile(r"Party of \d+ guests(?: across [^.]*)?\. Queue balanced with ML fairness ranking\.")
 
 
 _summary_in_flight: set[str] = set()

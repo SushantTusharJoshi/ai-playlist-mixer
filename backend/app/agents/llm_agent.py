@@ -171,18 +171,19 @@ def check_summary(raw: str, users: list[UserProfile], queue: list[QueueItem],
     fields = [u.display_name for u in users]
     # DECISION: a track from our own catalog, with the catalog's own title and artist, is not guest text.
     # Titles like "Come As You Are" read like instructions; checking them threw away good summaries.
+    # Its words still count as plain words (a summary may name it even if a hostile name repeats them).
     # Searched or hand-added tracks, and anything renamed, are still checked.
-    for q in queue[:8]:
-        if not _from_catalog(q.track.id, q.track.name, q.track.artist):
-            fields += [q.track.name, q.track.artist]
-    if now_playing and now_playing.track_id and not _from_catalog(now_playing.track_id, now_playing.name,
-                                                                    now_playing.artist):
-        fields += [now_playing.name, now_playing.artist]
+    trusted: list[str] = []
+    tracks = [(q.track.id, q.track.name, q.track.artist) for q in queue[:8]]
+    if now_playing and now_playing.track_id:
+        tracks.append((now_playing.track_id, now_playing.name, now_playing.artist))
+    for tid, name, artist in tracks:
+        (trusted if _from_catalog(tid, name, artist) else fields).extend([name, artist])
     fields = [clean_field(f, TRACK_MAX_CHARS) for f in fields]
     suspicious = [f for f in fields if looks_like_instruction(f)]
     if not suspicious:
         return None
-    plain = set().union(*(_words(f) for f in fields if f not in suspicious)) | _words(" ".join(GENRE_WORDS))
+    plain = set().union(*(_words(f) for f in fields + trusted if f not in suspicious)) | _words(" ".join(GENRE_WORDS))
     flat = " ".join(text.lower().split())
     out = _words(text)
     for f in suspicious:
