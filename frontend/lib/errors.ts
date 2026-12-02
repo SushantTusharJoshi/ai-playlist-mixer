@@ -9,3 +9,12 @@ export function errorMessage(err: unknown, fallback: string): string {
   } catch {}
   return fallback;
 }
+
+// What the host sees when a veto is refused. 409 (playing track, veto limit) keeps the server's
+// own words; 404 and 403 get a plainer sentence.
+export function vetoErrorMessage(err: unknown): string {
+  const detail = errorMessage(err, '');
+  if (detail === 'Track is not in the queue') return 'That track already left the queue';
+  if (detail === 'Host key required') return 'Only the device that created this party can veto';
+  return detail || 'Could not veto this track. Try again.';
+}

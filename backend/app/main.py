@@ -553,8 +553,8 @@ SKIPS_MAX = 500  # per party; the oldest skips drop off first
 def _record_skip(p: PartySession, by: str) -> None:
     """Record a skip of the current track (call under STATE_LOCK, before the track changes)."""
     np = p.now_playing
-    if not np.track_id or np.ended:
-        return  # nothing was playing, so nothing was skipped
+    if not np.track_id or np.ended or not np.is_playing:
+        return  # nothing was playing (stopped, ended or paused), so nothing was skipped
     item = playback.find(p.queue, np.track_id)
     genres = list(item.track.genres) if item else []
     p.skips.append(SkipRecord(track_id=np.track_id, source=np.source, genres=genres, by=by, at=time.time()))

@@ -25,3 +25,22 @@ test('a veto asks first, sends the host key, and shows the queue with the replac
 test('guests have no veto control', () => {
   assert.doesNotMatch(guest, /veto/i);
 });
+
+import { vetoErrorMessage } from './errors.ts';
+
+const fail = (detail: string) => new Error(JSON.stringify({ detail }));
+
+test('a refused veto tells the host why (409, 404, 403), and anything else gets a short fallback', () => {
+  assert.equal(vetoErrorMessage(fail('This track is playing: press Next to skip it')), 'This track is playing: press Next to skip it');
+  assert.equal(vetoErrorMessage(fail('Veto limit reached (200 per party)')), 'Veto limit reached (200 per party)');
+  assert.equal(vetoErrorMessage(fail('Track is not in the queue')), 'That track already left the queue');
+  assert.equal(vetoErrorMessage(fail('Host key required')), 'Only the device that created this party can veto');
+  assert.equal(vetoErrorMessage(new Error('')), 'Could not veto this track. Try again.');
+});
+
+test('the host page shows the veto error instead of swallowing it', () => {
+  const i = host.indexOf('async function veto(');
+  const fn = host.slice(i, host.indexOf('\n', i));
+  assert.match(fn, /catch \(e\) \{ setVetoMsg\(vetoErrorMessage\(e\)\)/);
+  assert.match(host, /\{vetoMsg && <p role="alert"[^>]*>\{vetoMsg\}<\/p>\}/);
+});

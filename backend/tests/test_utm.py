@@ -62,3 +62,12 @@ def test_counts_hold_no_names_or_guest_ids_and_are_saved(client: TestClient, par
     assert saved["utm_counts"] == {"flyer||": 1}
     text = json.dumps(saved["utm_counts"])
     assert "Annabel" not in text and joined["user_id"] not in text
+
+
+def test_a_malformed_utm_value_is_treated_as_absent_and_the_join_goes_through(client: TestClient, party_code: str):
+    code = party_code
+    for i, bad in enumerate(["x", 7, ["flyer"], True, None]):
+        r = _join(client, code, f"G{i}", bad)
+        assert r.status_code == 200, bad
+    assert PARTIES[code].utm_counts == {}
+    assert len(PARTIES[code].members) == 5

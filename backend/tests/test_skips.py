@@ -147,3 +147,38 @@ def test_skips_survive_a_restart_and_still_shape_the_ranking(client: TestClient,
         assert [s.model_dump() for s in PARTIES[code].skips] == saved
         assert fresh.post(f"/party/{code}/generate-queue", headers={"X-Host-Key": key}).status_code == 200
         assert _ids(code) == ranked  # same penalised order after the restart
+
+
+def test_with_trimming_a_skipped_track_can_lose_its_slot_to_the_same_guests_next_track(client: TestClient):
+    """Skips and the 25-track trim together: three guests bring 36 tracks, so each gets about 8 turns.
+    A skip pushes the guest's weakest picked track below their next candidate, so it drops out and
+    that guest's next-best track takes the turn: the guest's share stays the same."""
+    code = _party(client)  # pop, rock, edm: more candidates than the playlist holds
+    own = [{t.id for t in m.candidate_tracks} for m in PARTIES[code].members]
+    bo, others = own[1], own[0] | own[2]
+    before = _scores(code)
+    picked = sorted((t for t in bo if t in before and t not in others), key=before.__getitem__)
+    target = picked[0]  # Bo's weakest track that only Bo brought
+    bo_share = len(bo & set(before))
+
+    _skip(client, code, target)
+    assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
+    after = set(_ids(code))
+
+    assert len(after) == 25
+    assert target not in after
+    assert len(bo & after) == bo_share  # the turn went to another of Bo's tracks
+    assert (bo & after) - set(before)  # one Bo track that was trimmed before is in now
+
+
+def test_next_while_paused_is_not_a_skip(client: TestClient):
+    code = _party(client)
+    hdr = host_headers(code)
+    assert client.post(f"/party/{code}/add-track", headers=hdr, json=YT).json()["added"] is True
+    assert client.post(f"/party/{code}/play", headers=hdr, json={"track_id": YT["id"]}).status_code == 200
+    seq = PARTIES[code].now_playing.seq
+    assert client.post(f"/party/{code}/playback", headers=hdr,
+                       json={"seq": seq, "is_playing": False, "position_ms": 5000}).json()["changed"] is True
+
+    assert client.post(f"/party/{code}/next", headers=hdr, json={"expected_seq": seq, "skipped": True}).status_code == 200
+    assert PARTIES[code].skips == []

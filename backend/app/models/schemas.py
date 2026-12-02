@@ -154,6 +154,11 @@ class JoinRequest(BaseModel):
     genre: str = Field(max_length=40)
     utm: UtmTags | None = None
 
+    @field_validator("utm", mode="before")
+    @classmethod
+    def _utm_object_or_absent(cls, v):
+        return v if isinstance(v, dict) else None  # "utm": "x" and the like count as no tags
+
 class JoinDummyRequest(BaseModel):
     dummy_user_id: str
 

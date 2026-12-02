@@ -5,6 +5,7 @@ import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import JoinQr from '@/app/components/JoinQr';
 import { joinUrl } from '@/lib/join-qr';
+import { vetoErrorMessage } from '@/lib/errors';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
@@ -18,6 +19,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState('');  // set after mount: the server render has no window
   const [showQr, setShowQr] = useState(true);
+  const [vetoMsg, setVetoMsg] = useState('');
   const [hasSpotify, setHasSpotify] = useState(false);
   const [canResolve, setCanResolve] = useState(false);
   const [sq, setSq] = useState('');
@@ -66,7 +68,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   async function connectSpotify() { try { const d = await api(`/party/${code}/spotify/login-url`, { method: 'POST', headers: hostHeaders(code) }); if (d.url) window.location.href = d.url; } catch { alert('Only the device that created this party can connect Spotify'); } }
   async function genQueue() { setGenerating(true); try { const d = await api(`/party/${code}/generate-queue`, { method: 'POST', headers: hostHeaders(code) }); if (d.queue) setQueue(d.queue); if (d.members) setMembers(d.members); if (d.ai_summary) setSummary(d.ai_summary); setCooldown(30); const t = setInterval(() => setCooldown(c => { if (c <= 1) { clearInterval(t); return 0; } return c - 1; }), 1000); } catch { alert('Add guests first'); } setGenerating(false); }
   // A veto is permanent for this party, so it asks first. The server puts the best eligible track in its place.
-  async function veto(tid: string, name: string) { if (!window.confirm(`Veto "${name}"? It will not come back in this party.`)) return; try { const d = await api(`/party/${code}/veto`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid }) }); if (d.queue) setQueue(d.queue); } catch {} }
+  async function veto(tid: string, name: string) { if (!window.confirm(`Veto "${name}"? It will not come back in this party.`)) return; setVetoMsg(''); try { const d = await api(`/party/${code}/veto`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid }) }); if (d.queue) setQueue(d.queue); } catch (e) { setVetoMsg(vetoErrorMessage(e)); setTimeout(() => setVetoMsg(''), 6000); } }
   async function vote(tid: string, v: number) { try { const d = await api(`/party/${code}/vote`, { method: 'POST', headers: hostHeaders(code), body: JSON.stringify({ track_id: tid, value: v }) }); if (d.queue) setQueue(d.queue); } catch {} }
 
   const displayQ = sortBy === 'votes' ? [...queue].sort((a, b) => b.votes - a.votes) : queue;
@@ -119,6 +121,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
             <button className="btn btn-sm" onClick={() => setSortBy('votes')} style={{ borderRadius: '0 8px 8px 0', background: sortBy === 'votes' ? 'var(--ac)' : 'var(--bg3)', color: sortBy === 'votes' ? '#fff' : 'var(--tx2)', border: '1px solid var(--bdr)', borderLeft: 'none' }}>Votes</button>
           </div>
         </div>
+        {vetoMsg && <p role="alert" style={{ margin: '0 0 10px', fontSize: 13, color: 'var(--tx)' }}>{vetoMsg}</p>}
         <div className="card" style={{ padding: '8px 0' }}>{displayQ.map((item: any, idx: number) => {
           const isPlaying = item.track_id === npId;
           const isYT = !!item.youtube_id;
