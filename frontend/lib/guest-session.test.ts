@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { forgetUserKey, loadUserKey, restoreGuest, saveUserKey } from './guest-session.ts';
+import { RETRYING_MESSAGE, forgetUserKey, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey } from './guest-session.ts';
 import { api } from './api.ts';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'app');
@@ -89,7 +89,9 @@ test('api() errors carry the HTTP status and keep the body as the message', asyn
 });
 
 test('the guest page restores the seat on load, stores the key after a join, and never joins twice', () => {
-  assert.match(guest, /useEffect\(\(\) => \{ restoreGuest\(code, api\)\.then\(r => \{ if \(typeof r === 'object'\) adopt\(r\); \}\)/);
+  // on load: only with a stored key, retried while offline, and the seat it finds is adopted
+  assert.match(guest, /if \(!hasStoredSeat\(code\)\) \{ setRestoring\('done'\); return; \}\n    setRestoring\('checking'\);\n    restoreWithRetry\(code, api, \{/);
+  assert.match(guest, /\}\)\.then\(r => \{\n      if \(stopped\) return;\n      if \(typeof r === 'object'\) adopt\(r\);/);
   const i = guest.indexOf('async function joinParty(');
   const fn = guest.slice(i, guest.indexOf('\n  }\n', i));
   const restore = fn.indexOf('restoreGuest(code, api)');
@@ -98,5 +100,66 @@ test('the guest page restores the seat on load, stores the key after a join, and
   assert.match(fn, /else if \(back === 'offline'\)/);
   assert.match(fn, /saveUserKey\(code, d\.user_key/);
   // the join form waits for the check, so a returning guest never sees it and taps Join again
-  assert.match(guest, /if \(!userId && restoring\)/);
+  assert.match(guest, /if \(!userId && restoring !== 'done'\)/);
+});
+
+// Review of PR #40, fix 1: a 502 on mount left a returning guest at the join form of a full party.
+test('with no answer the stored seat is tried again until it comes back, and the key is kept', async () => {
+  store.clear(); blocked = false;
+  saveUserKey('ABC123', 'key-zoe');
+  let tries = 0, offline = 0, waits = 0;
+  const flaky = async () => {
+    tries += 1;
+    if (tries <= 2) throw Object.assign(new Error('Bad Gateway'), { status: 502 });
+    return { user_id: 'user-1', display_name: 'Zoe Hart', genre: 'jazz' };
+  };
+  const r = await restoreWithRetry('ABC123', flaky, {
+    onOffline: () => { offline += 1; }, wait: async () => { waits += 1; }, stopped: () => false });
+  assert.deepEqual(r, { userId: 'user-1', userKey: 'key-zoe', name: 'Zoe Hart' });
+  assert.deepEqual([tries, offline, waits], [3, 2, 2]);
+  assert.equal(loadUserKey('ABC123'), 'key-zoe');
+});
+
+test('a retry that gets 401 drops the key and ends the retries; a closed page stops them', async () => {
+  store.clear(); blocked = false;
+  saveUserKey('ABC123', 'old-key');
+  let tries = 0;
+  const call = async () => {
+    tries += 1;
+    if (tries === 1) throw new TypeError('Failed to fetch');
+    throw Object.assign(new Error('{"detail":"Join the party first"}'), { status: 401 });
+  };
+  const opts = { onOffline: () => {}, wait: async () => {}, stopped: () => false };
+  assert.equal(await restoreWithRetry('ABC123', call, opts), 'none');
+  assert.equal(tries, 2);
+  assert.equal(loadUserKey('ABC123'), '');
+
+  saveUserKey('ABC123', 'key-zoe');
+  let closed = false, calls = 0;
+  const down = async () => { calls += 1; throw new TypeError('Failed to fetch'); };
+  assert.equal(await restoreWithRetry('ABC123', down, {
+    onOffline: () => {}, wait: async () => { closed = true; }, stopped: () => closed }), 'stopped');
+  assert.equal(calls, 1);
+});
+
+test('the guest page says it is retrying on mount and keeps Join open while a seat key is stored', () => {
+  assert.equal(RETRYING_MESSAGE, 'Could not reach the party. Retrying...');
+  assert.match(guest, /onOffline: \(\) => setRestoreMsg\(RETRYING_MESSAGE\)/);
+  assert.match(guest, /wait: \(\) => new Promise\(r => setTimeout\(r, POLL_INTERVAL_MS\)\)/);
+  assert.match(guest, /\{restoreMsg \|\| 'Rejoining the party\.\.\.'\}/);
+  assert.match(guest, /const full = members\.length >= MAX_GUESTS && !loadUserKey\(code\);/);
+});
+
+// Review of PR #40, nit 5: a first-time visitor saw "Rejoining the party..." until the check ended.
+test('only a stored key starts the rejoin check; a first-time visitor goes straight to the join form', () => {
+  store.clear(); blocked = false;
+  assert.equal(hasStoredSeat('ABC123'), false);
+  saveUserKey('ABC123', 'key-zoe');
+  assert.equal(hasStoredSeat('ABC123'), true);
+  blocked = true;
+  assert.equal(hasStoredSeat('ABC123'), false);
+  blocked = false;
+  // 'unknown' renders nothing, and 'Rejoining' shows only while 'checking'
+  assert.match(guest, /useState<'unknown' \| 'checking' \| 'done'>\('unknown'\)/);
+  assert.match(guest, /\{restoring === 'checking' &&/);
 });

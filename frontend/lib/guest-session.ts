@@ -35,3 +35,29 @@ export async function restoreGuest(code: string, call: Call): Promise<Guest | 'n
     return 'offline';
   }
 }
+
+// Whether this browser holds a seat key for the party. The page asks this on mount, so a first-time
+// visitor goes straight to the join form and only a returning guest sees "Rejoining the party...".
+export function hasStoredSeat(code: string): boolean {
+  return loadUserKey(code) !== '';
+}
+
+export const RETRYING_MESSAGE = 'Could not reach the party. Retrying...';
+
+// The stored seat, tried again while the server cannot be reached (for example a 502 just after a
+// deploy), so a returning guest is never left at the join form of a party that looks full.
+//   a Guest    the seat came back
+//   'none'     no key, or the server dropped it (401, 404)
+//   'stopped'  the page closed first
+// `onOffline` runs after each try with no answer, then `wait` decides when to try again.
+export async function restoreWithRetry(code: string, call: Call, opts: {
+  onOffline: () => void; wait: () => Promise<void>; stopped: () => boolean;
+}): Promise<Guest | 'none' | 'stopped'> {
+  for (;;) {
+    if (opts.stopped()) return 'stopped';
+    const r = await restoreGuest(code, call);
+    if (r !== 'offline') return r;
+    opts.onOffline();
+    await opts.wait();
+  }
+}

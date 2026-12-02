@@ -2,7 +2,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
-import { restoreGuest, saveUserKey, type Guest } from '../../../lib/guest-session';
+import { RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
 import { joinErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
@@ -26,8 +26,11 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [selGenre, setSelGenre] = useState('');
   const [joining, setJoining] = useState(false);
   const [joinMsg, setJoinMsg] = useState('');
-  // True until the stored seat (if any) is checked, so a returning guest never sees the join form first.
-  const [restoring, setRestoring] = useState(true);
+  // 'unknown' until the page has mounted (storage is not readable before), 'checking' only when a seat key
+  // is stored, then 'done'. A returning guest never sees the join form first; a first-time visitor never
+  // sees "Rejoining the party...".
+  const [restoring, setRestoring] = useState<'unknown' | 'checking' | 'done'>('unknown');
+  const [restoreMsg, setRestoreMsg] = useState('');
   const [voted, setVoted] = useState<Record<string, number>>({});
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
@@ -57,7 +60,22 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
   useEffect(() => { rememberUtm(window.location.search); }, []);
   // A guest who reloads or comes back keeps their seat: the stored key is checked with the server.
-  useEffect(() => { restoreGuest(code, api).then(r => { if (typeof r === 'object') adopt(r); }).finally(() => setRestoring(false)); }, [code]);
+  // With no answer (offline, a 502 during a deploy) it says so and tries again after the next poll interval.
+  useEffect(() => {
+    let stopped = false;
+    if (!hasStoredSeat(code)) { setRestoring('done'); return; }
+    setRestoring('checking');
+    restoreWithRetry(code, api, {
+      onOffline: () => setRestoreMsg(RETRYING_MESSAGE),
+      wait: () => new Promise(r => setTimeout(r, POLL_INTERVAL_MS)),
+      stopped: () => stopped,
+    }).then(r => {
+      if (stopped) return;
+      if (typeof r === 'object') adopt(r);
+      setRestoreMsg(''); setRestoring('done');
+    });
+    return () => { stopped = true; };
+  }, [code]);
   useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
   useEffect(() => {
     const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); };
@@ -131,9 +149,13 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const userAdded = queue.filter(q => (q.reasons || []).some((r: string) => r.startsWith('added by')));
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
 
-  if (!userId && restoring) {
-    return <div className="container"><p style={{ color: 'var(--tx2)', textAlign: 'center', paddingTop: 50 }}>Rejoining the party...</p></div>;
+  if (!userId && restoring !== 'done') {
+    return <div className="container">{restoring === 'checking' &&
+      <p role="status" style={{ color: 'var(--tx2)', textAlign: 'center', paddingTop: 50 }}>{restoreMsg || 'Rejoining the party...'}</p>}</div>;
   }
+
+  // A stored seat key is a way back in even when the room looks full: Join checks it before joining.
+  const full = members.length >= MAX_GUESTS && !loadUserKey(code);
 
   if (!userId) {
     return (
@@ -153,9 +175,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
                 onClick={() => setSelGenre(selGenre === g ? '' : g)}>{g}</button>
             ))}
           </div>
-          <button className="btn btn-primary" onClick={joinParty} disabled={!userName.trim() || joining || members.length >= MAX_GUESTS}
+          <button className="btn btn-primary" onClick={joinParty} disabled={!userName.trim() || joining || full}
             style={{ marginTop: 24, padding: '12px 36px', fontSize: 15, borderRadius: 24 }}>
-            {members.length >= MAX_GUESTS ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
+            {full ? 'Party is full' : joining ? 'Joining...' : 'Join the Party'}
           </button>
           {joinMsg && <p role="alert" style={{ marginTop: 14, fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{joinMsg}</p>}
         </div>

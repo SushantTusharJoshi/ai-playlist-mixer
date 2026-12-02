@@ -32,6 +32,9 @@ test('the guest cap is 9 (10 people with the host) and matches the backend', () 
 
 test('the join page greys out Join at MAX_GUESTS, not at a number of its own', () => {
   const src = page('party');
-  assert.equal((src.match(/members\.length >= MAX_GUESTS/g) ?? []).length, 2);
+  // full at the cap, unless this browser holds a seat key (Join then checks that seat first)
+  assert.match(src, /const full = members\.length >= MAX_GUESTS && !loadUserKey\(code\);/);
+  assert.match(src, /disabled=\{!userName\.trim\(\) \|\| joining \|\| full\}/);
+  assert.match(src, /\{full \? 'Party is full' :/);
   assert.doesNotMatch(src, /members\.length >= \d/);
 });
