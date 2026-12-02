@@ -234,6 +234,18 @@ def join(code: str, req: JoinRequest):
     # RETURN: the public id plus the secret key this device sends on votes and additions
     return {"user_id":uid, "user_key":user_key, "members":[{"id":m.id,"display_name":m.display_name,"genre":m.genre} for m in p.members]}
 
+# A returning guest's device (reload, phone lock, back later) proves its seat with the stored user key.
+# Only the key counts, never the name, and it is the same seat: nothing is added, so a full party lets it back in.
+@app.get("/party/{code}/me")
+def me(code: str, x_user_key: str | None = Header(None)):
+    """The caller's own member record, found by the user key alone; 401 for no key or an unknown one."""
+    with STATE_LOCK:
+        p = _party(code)
+        uid = p.member_keys.get(x_user_key or "")
+        m = next((m for m in p.members if m.id == uid), None) if uid else None
+        if m is None: raise HTTPException(401, "Join the party first")
+        return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre}
+
 @app.get("/party/{code}/utm")
 def utm_counts(code: str, x_host_key: str | None = Header(None)):
     """Host only: how many joins came from each campaign tag. Aggregated counts, no guest data."""

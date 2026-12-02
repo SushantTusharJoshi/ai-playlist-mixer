@@ -27,12 +27,14 @@ flowchart TD
 - Join now returns a `user_key` (`secrets.token_urlsafe(16)`); votes and additions need it.
 - Names are capped at 40 characters and flattened to one line.
 - The 7-device check runs under `STATE_LOCK`; a test runs 20 parallel joins and gets exactly 7.
+- A guest who reloads keeps their seat: the page stores the user key per party in `localStorage` and checks it with `GET /party/{code}/me`, which returns only that key's own member record. Before, the key lived only in page memory, so a reload joined again as a second member with the same name, or got 400 in a full party (`backend/tests/test_guest_return.py`).
 
 ## Interviewer questions
 
 - "How guessable is a code?" 36^6, about 2.2 billion, drawn with `secrets.choice`. Guessing a given party at 1,000 requests a second takes about 12.6 days on average; with many live parties a hit on any one comes sooner (about 72 minutes at the 500-party cap). Either way a guessed code only gives guest powers now.
 - "What does the code alone allow?" Reading the room (poll, leaderboard) and joining. Host actions need the host key; votes and additions need a user key.
 - "Can a guest see others' keys?" No: poll and `GET /party/{code}` leave out every key and token.
+- "Can someone take a guest's seat by joining with their name?" No: a name is just text. Only the stored key gets a seat back, and joining with the same name makes a new member.
 
 ## Twists
 

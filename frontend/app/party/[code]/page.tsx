@@ -2,6 +2,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
+import { restoreGuest, saveUserKey, type Guest } from '../../../lib/guest-session';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
@@ -22,6 +23,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [userName, setUserName] = useState('');
   const [selGenre, setSelGenre] = useState('');
   const [joining, setJoining] = useState(false);
+  // True until the stored seat (if any) is checked, so a returning guest never sees the join form first.
+  const [restoring, setRestoring] = useState(true);
   const [voted, setVoted] = useState<Record<string, number>>({});
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
@@ -50,18 +53,28 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
 
   // LOOP: poll now, then every 3000 ms until the page closes
   useEffect(() => { rememberUtm(window.location.search); }, []);
+  // A guest who reloads or comes back keeps their seat: the stored key is checked with the server.
+  useEffect(() => { restoreGuest(code, api).then(r => { if (typeof r === 'object') adopt(r); }).finally(() => setRestoring(false)); }, [code]);
   useEffect(() => { api('/genres').then(d => setGenres(d.genres)).catch(() => {}); poll(); const i = setInterval(poll, 3000); return () => clearInterval(i); }, [poll]);
   useEffect(() => {
     const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, []);
 
+  function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); }
+
   async function joinParty() {
     if (!userName.trim()) return;
     setJoining(true);
     try {
-      const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre, utm: loadUtm() }) });
-      setUserId(d.user_id); setUserKey(d.user_key || ''); poll();
+      // A key from an earlier visit is the same seat, never a new one: use it instead of joining again.
+      const back = await restoreGuest(code, api);
+      if (typeof back === 'object') { adopt(back); poll(); }
+      else if (back === 'offline') alert('Could not reach the party. Check your connection and try again.');
+      else {
+        const d = await api(`/party/${code}/join`, { method: 'POST', body: JSON.stringify({ display_name: userName.trim(), genre: selGenre, utm: loadUtm() }) });
+        saveUserKey(code, d.user_key || ''); setUserId(d.user_id); setUserKey(d.user_key || ''); poll();
+      }
     } catch (e: any) { alert(e.message); }
     setJoining(false);
   }
@@ -114,6 +127,10 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // Separate user-added tracks from ML-generated
   const userAdded = queue.filter(q => (q.reasons || []).some((r: string) => r.startsWith('added by')));
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
+
+  if (!userId && restoring) {
+    return <div className="container"><p style={{ color: 'var(--tx2)', textAlign: 'center', paddingTop: 50 }}>Rejoining the party...</p></div>;
+  }
 
   if (!userId) {
     return (
