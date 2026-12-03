@@ -38,7 +38,7 @@ test('the tag reads short, the label says it in words, and neither has a dash', 
   assert.equal(energyText(t.a), 'energy 30');
   assert.equal(energyText(t.b), 'energy 72 ↑');
   assert.equal(energyLabel(t.b), 'Energy 72 of 100, up from the track before, a big jump');
-  for (const s of [energyText(t.b), energyLabel(t.a), energyLabel(t.b)]) assert.doesNotMatch(s, /[–—]/);
+  for (const s of [energyText(t.b), energyLabel(t.a), energyLabel(t.b)]) assert.doesNotMatch(s, /[\u2013\u2014]/);
 });
 
 test('guest and host queue rows show the energy tag, from the queue in play order', () => {
