@@ -67,7 +67,8 @@ jobs:
       - run: npm ci
       - run: npx next build
         env:
-          NEXT_PUBLIC_API_URL: http://localhost:8000
+          # The app reads NEXT_PUBLIC_API_BASE (frontend/lib/api.ts); a local value keeps a CI build off production.
+          NEXT_PUBLIC_API_BASE: http://localhost:8000
 
   test-frontend:
     runs-on: ubuntu-latest

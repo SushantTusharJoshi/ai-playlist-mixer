@@ -1,6 +1,7 @@
 """Energy transitions (proposal, Release 2 "Smooth Transitions"): the rerank avoids a big energy jump
-between neighbours when one of the next few tracks that fit the genre rule steps more gently. The
-genre rule, the chosen tracks (fair turns) and each track's place within a few slots still win."""
+between neighbours when one of the next few tracks that fit the genre rule steps more gently and the
+turn after it still has a genre fit. Per turn the genre rule wins and the chosen tracks (fair turns)
+never change; over a whole playlist the genre clashes can differ slightly (see README)."""
 from __future__ import annotations
 
 from fastapi.testclient import TestClient
@@ -98,3 +99,14 @@ def test_across_the_benchmark_parties_energy_jumps_drop_and_genre_runs_do_not_gr
     (off_jumps, off_runs), (on_jumps, on_runs) = totals[None], totals[MAX_ENERGY_JUMP]
     assert on_jumps < 0.8 * off_jumps
     assert on_runs <= off_runs
+
+
+def test_the_energy_step_never_pushes_the_next_turn_into_the_genre_fallback():
+    """Review of PR #41, should fix 1: taking t2 for its gentle step after t0 left no genre fit for the next turn."""
+    queue = [_item("t0", 0.9, 0.79, ["latin", "rock"]), _item("t1", 0.8, 0.24, ["edm", "pop"]),
+             _item("t2", 0.7, 0.79, ["jazz", "edm"]), _item("t3", 0.6, 0.64, ["jazz"])]
+    genre_only = FairnessAgent().rerank(queue, max_energy_jump=None)
+    new = FairnessAgent().rerank(queue)
+    assert _genre_clashes(genre_only) == 1
+    assert _genre_clashes(new) == 1  # was 2: t0, t2 left t1 and t3 no genre fit
+    assert [q.track.id for q in new][:2] != ["t0", "t2"]

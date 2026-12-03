@@ -60,7 +60,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   useEffect(() => { poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
   // Who left is read from the party view only when the member list changes, not on every poll.
   const memberIds = members.map((m: any) => m.id).join(',');
-  useEffect(() => { api(`/party/${code}`).then(d => setLeft(leftGuests(d.audit_log))).catch(() => {}); }, [code, memberIds]);
+  useEffect(() => { api(`/party/${code}`).then(d => setLeft(leftGuests(d.left_log, d.members))).catch(() => {}); }, [code, memberIds]);
   useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
   useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);

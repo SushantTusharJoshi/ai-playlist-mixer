@@ -219,6 +219,10 @@ def join(code: str, req: JoinRequest):
     # DECISION: at most 9 guests, 10 people with the host (checked under STATE_LOCK, so parallel joins cannot overshoot)
     if len(p.members) >= MAX_GUESTS:
         raise HTTPException(400, f"Party is full ({MAX_GUESTS} guests plus the host, {MAX_GUESTS + 1} people)")
+    # DECISION: a lifetime cap on joins, so joining and leaving again and again cannot grow the party without limit
+    # (older saves have no count: the members they hold are joins too)
+    if max(p.joins, len(p.members)) >= settings.max_joins_per_party:
+        raise HTTPException(409, "This party cannot take more new guests. Ask the host to start a new party.")
     # STEP: build the guest's taste profile from the genre defaults; with no genre the guest brings no
     # candidates of their own, has neutral taste, and the playlist is padded from the catalog
     d = GENRE_DEFAULTS.get(genre, NO_GENRE)
@@ -231,6 +235,7 @@ def join(code: str, req: JoinRequest):
     u = profile_agent.normalize_dummy_user(u)
     p.members.append(u)
     p.member_keys[user_key] = uid
+    p.joins = max(p.joins, len(p.members) - 1) + 1
     # STEP: count the join's UTM tags, if any; only the count is kept, nothing ties it to this guest
     utm_key = req.utm.key() if req.utm else None
     if utm_key:
@@ -253,8 +258,10 @@ def me(code: str, x_user_key: str | None = Header(None)):
         votes = {k[len(own):]: v for k, v in p.vote_choices.items() if k.startswith(own)}
         return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre, "votes": votes}
 
+LEFT_MAX = 50  # leave records kept per party (joins are capped too, so this is rarely reached)
+
 # A guest leaves: the seat is free for someone else and the key stops working. What the guest did stays:
-# their votes still count, and tracks they added keep their "added by" credit. The party history says who left.
+# their votes still count, and tracks they added keep their "added by" credit. `left_log` says who left.
 @app.post("/party/{code}/leave")
 @mutates(_store, PARTIES)
 def leave(code: str, x_user_key: str | None = Header(None)):
@@ -264,8 +271,12 @@ def leave(code: str, x_user_key: str | None = Header(None)):
     if m is None: raise HTTPException(401, "Join the party first")
     p.members.remove(m)
     del p.member_keys[x_user_key]
-    p.audit_log.append(AuditEntry(action="leave", track_id="", name=m.display_name, by=m.id, at=time.time()))
-    del p.audit_log[:-AUDIT_MAX]
+    # Their net votes stay in p.votes; their own choices are dropped, since nobody can change them any more.
+    own = f"{m.id}|"
+    for k in [k for k in p.vote_choices if k.startswith(own)]:
+        del p.vote_choices[k]
+    p.left_log.append(AuditEntry(action="leave", track_id="", name=m.display_name, by=m.id, at=time.time()))
+    del p.left_log[:-LEFT_MAX]
     return {"left": True, "members": [{"id":x.id,"display_name":x.display_name,"genre":x.genre} for x in p.members]}
 
 @app.get("/party/{code}/utm")

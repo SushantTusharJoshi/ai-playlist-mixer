@@ -181,7 +181,11 @@ real secrets; `.env.example` holds placeholders only.
   nobody can take a seat by typing the same name. A guest who clears site data
   or switches phones joins as a new member and the old seat stays taken (only
   the device that holds the key can leave and free it: `POST /party/{code}/leave`
-  with `X-User-Key`, after which that key gets 401 everywhere).
+  with `X-User-Key`, after which that key gets 401 everywhere). Since a leave
+  frees a seat, a party takes at most `MAX_JOINS_PER_PARTY` joins over its life
+  (default 27; then 409), so joining and leaving in a loop cannot grow the votes,
+  the party file or its records without limit, and leave records live in their
+  own bounded `left_log`, never in the veto `audit_log`.
 - Tokens at rest: Spotify tokens live in server memory only. The room-state
   file (see README, Reliability) leaves them out, so after a restart the host
   reconnects Spotify. The file does hold host and guest keys, so the volume it

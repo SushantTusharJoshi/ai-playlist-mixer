@@ -72,7 +72,8 @@ def test_votes_and_added_tracks_stay_credited_after_leaving(client: TestClient, 
 
     assert _leave(client, party_code, ann["user_key"]).status_code == 200
     p = PARTIES[party_code]
-    assert p.votes[tid] == 1 and p.vote_choices[f"{ann['user_id']}|{tid}"] == 1
+    assert p.votes[tid] == 1  # the vote still counts
+    assert not any(k.startswith(f"{ann['user_id']}|") for k in p.vote_choices)  # nobody can change it any more
     assert client.post(f"/party/{party_code}/generate-queue", headers=hdr).status_code == 200
     queue = {q.track.id: q for q in PARTIES[party_code].queue}
     assert "added by Ann" in queue[mine["id"]].reasons and queue[mine["id"]].added_by == ann["user_id"]
@@ -83,14 +84,71 @@ def test_votes_and_added_tracks_stay_credited_after_leaving(client: TestClient, 
 def test_the_party_history_records_who_left_and_the_host_sees_it(client: TestClient, party_code: str, room_file):
     zoe = _join(client, party_code, "Zoe Hart")
     assert _leave(client, party_code, zoe["user_key"]).status_code == 200
-    entry = PARTIES[party_code].audit_log[-1]
+    entry = PARTIES[party_code].left_log[-1]
     assert (entry.action, entry.name, entry.by, entry.track_id) == ("leave", "Zoe Hart", zoe["user_id"], "")
+    assert PARTIES[party_code].audit_log == []  # host actions only: a leave never takes a veto's place
     # the host page reads it from the party view, which never carries a key
     view = client.get(f"/party/{party_code}")
-    left = [e for e in view.json()["audit_log"] if e["action"] == "leave"]
+    left = view.json()["left_log"]
     assert [(x["by"], x["name"]) for x in left] == [(zoe["user_id"], "Zoe Hart")]
     assert zoe["user_key"] not in view.text
     # saved with the party, so a restart keeps it
     restored = RoomStore(room_file, main.settings.room_idle_ttl_seconds).load()[party_code]
-    assert restored.audit_log[-1].action == "leave" and not restored.members
+    assert restored.left_log[-1].action == "leave" and not restored.members
     assert zoe["user_key"] not in restored.member_keys
+
+
+def _cycle(client: TestClient, code: str, i: int, tids: list[str]) -> int:
+    """One round of the review's attack: join, vote on every track, leave. Returns the join status."""
+    resp = client.post(f"/party/{code}/join", json={"display_name": f"Bot {i}", "genre": "pop",
+                                                    "utm": {"source": f"s{i}"}})
+    if resp.status_code != 200:
+        return resp.status_code
+    hdr = {"X-User-Key": resp.json()["user_key"]}
+    for tid in tids:
+        client.post(f"/party/{code}/vote", headers=hdr, json={"track_id": tid, "value": 1})
+    assert _leave(client, code, hdr["X-User-Key"]).status_code == 200
+    return 200
+
+
+def test_joins_are_capped_over_the_partys_life_with_a_plain_409(client: TestClient, party_code: str, monkeypatch):
+    assert main.settings.max_joins_per_party == 3 * main.MAX_GUESTS
+    monkeypatch.setattr(main.settings, "max_joins_per_party", 4)
+    for i in range(4):
+        assert _leave(client, party_code, _join(client, party_code, f"G{i}")["user_key"]).status_code == 200
+    resp = client.post(f"/party/{party_code}/join", json={"display_name": "Late", "genre": "pop"})
+    assert resp.status_code == 409
+    assert resp.json()["detail"] == "This party cannot take more new guests. Ask the host to start a new party."
+    assert PARTIES[party_code].joins == 4 and not PARTIES[party_code].members
+
+
+def test_an_older_save_without_a_join_count_counts_its_members(client: TestClient, party_code: str, monkeypatch):
+    monkeypatch.setattr(main.settings, "max_joins_per_party", 3)
+    for i in range(3):
+        _join(client, party_code, f"G{i}")
+    PARTIES[party_code].joins = 0  # as a party saved before the count existed
+    PARTIES[party_code].members.pop()  # one seat free
+    assert client.post(f"/party/{party_code}/join", json={"display_name": "X"}).status_code == 200
+    assert client.post(f"/party/{party_code}/join", json={"display_name": "Y"}).status_code == 409
+
+
+def test_300_rounds_of_join_vote_leave_stay_bounded(client: TestClient, party_code: str, room_file):
+    """Review of PR #41, blocker: one device joining, voting on every track and leaving 300 times."""
+    hdr = host_headers(party_code)
+    _join(client, party_code, "Host friend", "rock")
+    assert client.post(f"/party/{party_code}/generate-queue", headers=hdr).status_code == 200
+    queue = PARTIES[party_code].queue
+    vetoed = queue[-1].track.id
+    assert client.post(f"/party/{party_code}/veto", headers=hdr, json={"track_id": vetoed}).status_code == 200
+    tids = [q.track.id for q in PARTIES[party_code].queue]
+
+    statuses = [_cycle(client, party_code, i, tids) for i in range(300)]
+    cap = main.settings.max_joins_per_party
+    assert statuses.count(200) == cap - 1 and set(statuses[cap - 1:]) == {409}  # the friend took one join
+    p = PARTIES[party_code]
+    assert max(p.votes.values()) <= cap  # was +300 on one track
+    assert len(p.vote_choices) == 0  # every bot left; only net counts remain
+    assert len(p.utm_counts) <= cap and len(p.left_log) <= cap and p.joins == cap
+    assert [e.track_id for e in p.audit_log] == [vetoed]  # the veto record is still there
+    size = next(room_file.parent.glob("*.d/*.json")).stat().st_size
+    assert size < 40_000, size  # was 275 KB after 300 rounds

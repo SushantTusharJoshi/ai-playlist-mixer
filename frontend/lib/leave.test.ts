@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { leaveParty, loadUserKey, saveUserKey } from './guest-session.ts';
-import { leftGuests } from './room.ts';
+import { LEFT_SHOWN, leftGuests } from './room.ts';
 
 const appDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'app');
 const guest = readFileSync(join(appDir, 'party', '[code]', 'page.tsx'), 'utf8');
@@ -56,16 +56,29 @@ test('the guest page asks on the page itself before leaving, never with a native
   assert.match(fn, /else setLeaveMsg\(/);
 });
 
-test('the host page lists who left, read from the party history when the members change', () => {
-  const audit = [
-    { action: 'veto', track_id: 'p01', name: 'Levitating', by: 'host', at: 1 },
+test('the host page lists who left, read from the leave records when the members change', () => {
+  const log = [
     { action: 'leave', track_id: '', name: 'Zoe Hart', by: 'user-1', at: 2 },
-    null, { action: 'leave', name: 5 }, 'x',
+    null, { action: 'leave', name: 5 }, 'x', { action: 'veto', name: 'Levitating', by: 'host', at: 1 },
   ];
-  assert.deepEqual(leftGuests(audit), [{ id: 'user-1', name: 'Zoe Hart', at: 2 }]);
+  assert.deepEqual(leftGuests(log), [{ id: 'user-1', name: 'Zoe Hart', at: 2 }]);
   for (const junk of [undefined, null, {}, 'x']) assert.deepEqual(leftGuests(junk), []);
-  assert.match(host, /useEffect\(\(\) => \{ api\(`\/party\/\$\{code\}`\)\.then\(d => setLeft\(leftGuests\(d\.audit_log\)\)\)\.catch\(\(\) => \{\}\); \}, \[code, memberIds\]\);/);
+  assert.match(host, /useEffect\(\(\) => \{ api\(`\/party\/\$\{code\}`\)\.then\(d => setLeft\(leftGuests\(d\.left_log, d\.members\)\)\)\.catch\(\(\) => \{\}\); \}, \[code, memberIds\]\);/);
   assert.match(host, /\{left\.length > 0 && <p[^>]*>Left the party: \{left\.map\(g => g\.name\)\.join\(', '\)\}<\/p>\}/);
   const p = host.indexOf('const poll = useCallback(');
-  assert.doesNotMatch(host.slice(p, host.indexOf('}, [code]);', p)), /audit_log/);  // not on every poll
+  assert.doesNotMatch(host.slice(p, host.indexOf('}, [code]);', p)), /left_log/);  // not on every poll
+});
+
+// Review of PR #41, should fix 2: the line listed every leave record.
+test('the left list has one line per guest, skips names in the party again, and is capped', () => {
+  const log = [
+    { action: 'leave', name: 'Ann', by: 'u1', at: 1 }, { action: 'leave', name: 'Bo', by: 'u2', at: 2 },
+    { action: 'leave', name: 'Ann', by: 'u1', at: 3 }, { action: 'leave', name: 'Cy', by: 'u3', at: 4 },
+  ];
+  assert.deepEqual(leftGuests(log, [{ id: 'u9', display_name: 'Cy' }]).map(g => g.name), ['Bo', 'Ann']);
+  const many = Array.from({ length: 60 }, (_, i) => ({ action: 'leave', name: `G${i}`, by: `u${i}`, at: i }));
+  const shown = leftGuests(many, []);
+  assert.equal(shown.length, LEFT_SHOWN);
+  assert.equal(LEFT_SHOWN, 20);
+  assert.equal(shown.at(-1)?.name, 'G59');  // the latest ones
 });

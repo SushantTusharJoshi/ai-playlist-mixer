@@ -43,11 +43,13 @@ class FairnessAgent:
             selected = options[0]
 
             # DECISION: a big energy jump from the last pick gives way, once per track, to the best of the next
-            # few tracks that fit the genre rule and step more gently; the chosen tracks never change
+            # few tracks that fit the genre rule and step more gently, but only if the turn after it still has a
+            # track that fits the genre rule; the chosen tracks never change
             if final and max_energy_jump is not None and selected.track.id not in passed:
                 last = final[-1].track.energy
                 if abs(selected.track.energy - last) > max_energy_jump:
-                    smoother = next((o for o in options[1:] if abs(o.track.energy - last) <= max_energy_jump), None)
+                    smoother = next((o for o in options[1:] if abs(o.track.energy - last) <= max_energy_jump
+                                     and _next_turn_fits(final + [o], remaining, o, max_same_genre_window)), None)
                     if smoother is not None:
                         passed.add(selected.track.id)
                         selected = smoother
@@ -57,6 +59,14 @@ class FairnessAgent:
 
         # RETURN: same tracks, genre-spread order with gentler energy steps
         return final
+
+
+def _next_turn_fits(final: list[QueueItem], remaining: list[QueueItem], taken: QueueItem, window: int) -> bool:
+    """After `taken` is picked, some other remaining track still shares no genre with the last `window`
+    picks (or nothing is left), so the energy step never pushes the next turn into the genre fallback."""
+    recent = {g.lower() for item in final[-window:] for g in item.track.genres}
+    rest = [q for q in remaining if q is not taken]
+    return not rest or any(not {g.lower() for g in q.track.genres} & recent for q in rest)
 
 
 def reorder_after_vote(queue: list[QueueItem]) -> list[QueueItem]:
