@@ -2,7 +2,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
-import { RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
+import { GAVE_UP_MESSAGE, RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
 import { joinErrorMessage, voteErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
@@ -61,7 +61,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
   useEffect(() => { rememberUtm(window.location.search); }, []);
   // A guest who reloads or comes back keeps their seat: the stored key is checked with the server.
-  // With no answer (offline, a 502 during a deploy) it says so and tries again after the next poll interval.
+  // With no answer (offline, a 502 during a deploy) it says so and tries again after the next poll interval,
+  // up to RESTORE_MAX_TRIES times; then the join form shows with GAVE_UP_MESSAGE and the key stays stored.
   useEffect(() => {
     let stopped = false;
     if (!hasStoredSeat(code)) { setRestoring('done'); return; }
@@ -73,7 +74,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     }).then(r => {
       if (stopped) return;
       if (typeof r === 'object') adopt(r);
-      setRestoreMsg(''); setRestoring('done');
+      setRestoreMsg(r === 'offline' ? GAVE_UP_MESSAGE : ''); setRestoring('done');
     });
     return () => { stopped = true; };
   }, [code]);
@@ -85,9 +86,18 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
 
   function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); setVoted(g.votes); }
 
+  // After the seat check gave up: the same stored key, checked once more, with no name needed.
+  async function retrySeat() {
+    setJoining(true); setJoinMsg('');
+    const back = await restoreGuest(code, api);
+    if (typeof back === 'object') { adopt(back); setRestoreMsg(''); poll(); }
+    else if (back === 'none') { setRestoreMsg(''); setJoinMsg('Your seat was not found. Enter your name to join.'); }
+    setJoining(false);
+  }
+
   async function joinParty() {
     if (!userName.trim()) return;
-    setJoining(true); setJoinMsg('');
+    setJoining(true); setJoinMsg(''); setRestoreMsg('');
     try {
       // A key from an earlier visit is the same seat, never a new one: use it instead of joining again.
       const back = await restoreGuest(code, api);
@@ -165,6 +175,12 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
           <h1 style={{ fontSize: 26, marginBottom: 4 }}>Join Party</h1>
           <span className="code" style={{ fontSize: 16, marginBottom: 28 }}>{code}</span>
           <p style={{ color: 'var(--tx2)', marginBottom: 8, fontSize: 13 }}>{members.length} already here</p>
+          {restoreMsg && hasStoredSeat(code) && (
+            <div role="status" style={{ textAlign: 'center', marginBottom: 18, maxWidth: 320 }}>
+              <p style={{ color: 'var(--tx)', fontSize: 13, marginBottom: 10 }}>{restoreMsg}</p>
+              <button className="btn btn-secondary" onClick={retrySeat} disabled={joining}>Try my seat again</button>
+            </div>
+          )}
           <input className="input" placeholder="Your name" value={userName} maxLength={40}
             onChange={e => setUserName(e.target.value)}
             style={{ maxWidth: 300, marginBottom: 18, textAlign: 'center', fontSize: 15 }}

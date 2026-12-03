@@ -54,21 +54,29 @@ export function hasStoredSeat(code: string): boolean {
 }
 
 export const RETRYING_MESSAGE = 'Could not reach the party. Retrying...';
+// Shown on the join form once the retries stop, with a button that checks the same stored seat again
+// (Join also checks it before joining). The key stays stored.
+export const GAVE_UP_MESSAGE = 'Still could not reach the party. Your seat is saved, so try again in a moment.';
+// Tries of the stored seat on page load before the join form shows (about 6 s at the 1.5 s poll interval).
+export const RESTORE_MAX_TRIES = 5;
 
 // The stored seat, tried again while the server cannot be reached (for example a 502 just after a
 // deploy), so a returning guest is never left at the join form of a party that looks full.
 //   a Guest    the seat came back
 //   'none'     no key, or the server dropped it (401, 404)
+//   'offline'  still no answer after `maxTries` tries (default RESTORE_MAX_TRIES): the key is kept
 //   'stopped'  the page closed first
 // `onOffline` runs after each try with no answer, then `wait` decides when to try again.
 export async function restoreWithRetry(code: string, call: Call, opts: {
-  onOffline: () => void; wait: () => Promise<void>; stopped: () => boolean;
-}): Promise<Guest | 'none' | 'stopped'> {
-  for (;;) {
+  onOffline: () => void; wait: () => Promise<void>; stopped: () => boolean; maxTries?: number;
+}): Promise<Guest | 'none' | 'offline' | 'stopped'> {
+  const maxTries = opts.maxTries ?? RESTORE_MAX_TRIES;
+  for (let tries = 1; ; tries++) {
     if (opts.stopped()) return 'stopped';
     const r = await restoreGuest(code, call);
     if (r !== 'offline') return r;
     opts.onOffline();
+    if (tries >= maxTries) return 'offline';
     await opts.wait();
   }
 }
