@@ -88,3 +88,56 @@ test('the page leaves room under the content for the player bar on a phone', () 
   assert.ok(bottom >= 200, 'measured: the player bar is about 178 px tall at 375 px');
   assert.ok(px(decls(phone, '.player-video').bottom) >= 200, 'the video box sits above the bar');
 });
+
+// Acceptance pass 2026-12-03: the .input font was 14 px, so iOS Safari zoomed in when a guest tapped a field.
+// Measured after this change at 375 px in headless Chrome: home, join, guest, host and admin pages all had
+// scrollWidth 375, no control under 44 x 44, and every text field at 16 px (see the PR).
+const tsxFiles = (() => {
+  const out: string[] = [];
+  const walk = (d: string) => {
+    for (const e of readdirSync(d)) { const p = join(d, e); if (statSync(p).isDirectory()) walk(p); else if (p.endsWith('.tsx')) out.push(p); }
+  };
+  walk(appDir);
+  return out;
+})();
+
+test('every text field and select is at least 16 px on a phone, so iOS does not zoom on focus', () => {
+  for (const sel of ['.input', 'input', 'select', 'textarea']) {
+    assert.ok(px(decls(phone, sel)['font-size']) >= 16, `${sel} font-size in the phone block`);
+  }
+  let fields = 0;
+  for (const f of tsxFiles) {
+    const src = readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/<(input|select|textarea)\b/g)) {
+      const end = m[1] === 'select' ? src.indexOf('>', src.indexOf('}}', m.index) + 1) : src.indexOf('/>', m.index);
+      const tag = src.slice(m.index, end);
+      if (/type="(range|checkbox|radio|hidden)"/.test(tag)) continue;
+      fields++;
+      // an inline size beats the stylesheet, so it must be 16 or more too
+      for (const s of tag.matchAll(/fontSize:\s*(\d+)/g)) assert.ok(Number(s[1]) >= 16, `${s[0]} on a field in ${f}`);
+    }
+  }
+  assert.ok(fields >= 4, 'found the code, name and both search fields');
+});
+
+test('the admin page fits a 375 px phone: wrapping header, one cluster column, shrinking bars, no small controls', () => {
+  const admin = readFileSync(join(appDir, 'admin', '[code]', 'page.tsx'), 'utf8');
+  // the only controls the stylesheet gives 44 px to; the admin page shows data and has none today
+  for (const m of admin.matchAll(/<(button|a|input|select|textarea)\b[^>]*/g)) {
+    assert.match(m[0], /className="[^"]*\b(btn|user-chip|player-toggle|input|qr-link)\b/, `${m[0]} needs a 44 px class`);
+  }
+  assert.match(admin, /className="page-header"/);
+  assert.equal(decls(base, '.page-header')['flex-wrap'], 'wrap');
+  assert.equal(decls(phone, '.cluster-grid')['grid-template-columns'], '1fr');
+  // a score row: fixed label, the bar takes what is left, a fixed score column
+  assert.equal(decls(base, '.meter-bar').flex, '1');
+  const label = px(decls(base, '.meter-label').width), gap = px(decls(base, '.meter-row').gap);
+  const score = Number(admin.match(/color: 'var\(--tx2\)', width: (\d+), textAlign: 'right'/)?.[1]);
+  assert.ok(label > 0 && score > 0, 'label and score widths found');
+  const container = px(decls(phone, '.container').padding?.split(' ')[1]);
+  const card = px(decls(base, '.card').padding?.split(' ').pop());
+  assert.ok(label + score + 2 * gap + 40 <= PHONE - 2 * container - 2 * card, 'at least 40 px of bar is left');
+  // the formula lines and the leaderboard must wrap or clip, never set the page width
+  assert.doesNotMatch(admin, /whiteSpace: '(nowrap|pre)'/);
+  assert.match(admin, /className="track-name"/);
+});

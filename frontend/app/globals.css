@@ -126,4 +126,6 @@ a{color:var(--ac);text-decoration:none}
   .tag,.user-chip{max-width:100%;overflow-wrap:anywhere}
   .player-seek{height:44px}
   .qr-link{display:inline-block;min-height:44px;padding:12px 0}
+  /* iOS Safari zooms the page when a field under 16 px gets focus */
+  .input,input,select,textarea{font-size:16px}
 }

@@ -198,7 +198,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
           )}
           <input className="input" placeholder="Your name" value={userName} maxLength={40}
             onChange={e => setUserName(e.target.value)}
-            style={{ maxWidth: 300, marginBottom: 18, textAlign: 'center', fontSize: 15 }}
+            style={{ maxWidth: 300, marginBottom: 18, textAlign: 'center', fontSize: 16 }}
             onKeyDown={e => e.key === 'Enter' && joinParty()} />
           <p style={{ color: 'var(--tx2)', fontSize: 12, marginBottom: 10 }}>Pick a genre (optional)</p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', maxWidth: 460 }}>
