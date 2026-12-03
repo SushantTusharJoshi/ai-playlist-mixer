@@ -25,6 +25,7 @@ a{color:var(--ac);text-decoration:none}
 .tag{display:inline-block;padding:2px 7px;background:var(--bg3);border-radius:4px;font-size:11px;color:var(--tx2)}
 .tag.green{background:var(--gnd);color:var(--gn)}
 .tag.accent{background:var(--acd);color:var(--ac)}
+.tag.warn{background:rgba(251,146,60,.12);color:var(--or)}
 .input{width:100%;padding:10px 14px;background:var(--bg3);border:1px solid var(--bdr-field);border-radius:var(--rs);color:var(--tx);font-size:14px;font-family:inherit;transition:border-color .15s}
 .input::placeholder{color:var(--tx3)}
 .summary-box{background:var(--acd);border:1px solid rgba(124,92,252,.2);border-radius:var(--r);padding:14px 18px;margin-bottom:14px;font-size:14px;line-height:1.6}

@@ -10,6 +10,7 @@ import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
 import { POLL_INTERVAL_MS, leftGuests, type LeftGuest } from '@/lib/room';
+import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 export default function HostPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -78,6 +79,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
 
   const displayQ = sortBy === 'votes' ? [...queue].sort((a, b) => b.votes - a.votes) : queue;
   const totalVotes = queue.reduce((s, q) => s + Math.abs(q.votes), 0);
+  const energy = energyTransitions(queue);  // in play order, also when the view is sorted by votes
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
   const prevTrack = prevId ? queue.find(q => q.track_id === prevId) : null;
 
@@ -143,6 +145,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
                 <div className="track-meta">
                   {(item.genres || []).slice(0, 2).map((g: string) => <span key={g} className="tag">{g}</span>)}
                   {(item.matched_users || []).length > 0 && <span className="tag green">{item.matched_users.length}/{members.length}</span>}
+                  {energy[item.track_id] && <span className={`tag${energy[item.track_id].big ? ' warn' : ''}`} title={energyLabel(energy[item.track_id])} aria-label={energyLabel(energy[item.track_id])}>{energyText(energy[item.track_id])}</span>}
                   {(item.reasons || []).filter((r: string) => r.startsWith('added by') || r.startsWith('queued by')).map((r: string) => <span key={r} className="tag accent">{r}</span>)}
                   {isPlaying && <span className="tag green">playing</span>}
                   {isNext && <span className="tag" style={{ background: 'rgba(96,165,250,0.15)', color: 'var(--bl)' }}>up next</span>}

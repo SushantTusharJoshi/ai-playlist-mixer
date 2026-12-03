@@ -8,6 +8,7 @@ import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
 import { MAX_GUESTS, POLL_INTERVAL_MS } from '@/lib/room';
+import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 export default function PartyPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -172,6 +173,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // Separate user-added tracks from ML-generated
   const userAdded = queue.filter(q => (q.reasons || []).some((r: string) => r.startsWith('added by')));
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
+  const energy = energyTransitions(queue);
 
   if (!userId && restoring !== 'done') {
     return <div className="container">{restoring === 'checking' &&
@@ -310,6 +312,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
                   <div className="track-artist">{item.artist}</div>
                   <div className="track-meta">
                     {(item.genres || []).slice(0, 2).map((g: string) => <span key={g} className="tag">{g}</span>)}
+                    {energy[item.track_id] && <span className={`tag${energy[item.track_id].big ? ' warn' : ''}`} title={energyLabel(energy[item.track_id])} aria-label={energyLabel(energy[item.track_id])}>{energyText(energy[item.track_id])}</span>}
                     {(item.reasons || []).filter((r: string) => r.startsWith('added by')).map((r: string) => (
                       <span key={r} className="tag accent">{r}</span>
                     ))}

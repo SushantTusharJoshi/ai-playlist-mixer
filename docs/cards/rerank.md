@@ -19,15 +19,19 @@ flowchart TD
     C --> D{"DECISION: nothing qualifies?"}
     D -- yes --> E["take the best-scored track anyway"]
     D -- no --> F["take the track the scan found"]
+    F --> H{"DECISION: energy step from the last pick above 0.3, and one of the next 3 that fit is gentler?"}
+    H -- "yes, and this track has not given way before" --> I["take the gentler one; this track waits"]
+    H -- no --> J["keep the track the scan found"]
     E --> A
-    F --> A
+    I --> A
+    J --> A
     A -- empty --> G["RETURN: same tracks, genre-spread order"]
 ```
 
 ## Slips (what changed)
 
 - The vote endpoint used to re-sort by score after each vote, which threw this order away. The benchmark measured it: after one vote the longest same-genre run went from 1.4 back to 6.3. Votes now call `reorder_after_vote`, which sorts and then runs this rerank.
-- The algorithm itself is unchanged.
+- Night 2 (2026-12-02): an energy step was added after the genre scan (`MAX_ENERGY_JUMP` 0.3, `ENERGY_LOOKAHEAD` 3). It only chooses among tracks that already pass the genre rule, lets each track give way once, and is skipped in the fallback, so the genre rule and the chosen tracks still win. `rerank(..., max_energy_jump=None)` is the genre-only rule.
 
 ## Interviewer questions
 
