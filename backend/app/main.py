@@ -283,12 +283,13 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         if not p.members: raise HTTPException(400, "Add guests first")
 
         votes = voting_agent.get_votes(p)
-        # Tracks guests added by hand are not in anyone's candidate pool: rank them with the rest
-        # and keep their source and "added by" credit; they then compete for their adder's turns. A catalog track
-        # with no credit was padding from an earlier Generate: it competes again like any candidate.
+        # Tracks guests added by hand are ranked with the rest and keep their source and "added by" credit;
+        # they then compete for their adder's turns, even when the same track is also in another guest's
+        # candidates. A catalog track with no credit was padding or a candidate from an earlier Generate:
+        # it competes again like any candidate.
         pool = {t.id for u in p.members for t in u.candidate_tracks}
-        added = {q.track.id: q for q in p.queue if q.track.id not in pool
-                 and (q.track.id not in TRACK_CATALOG or any(r.startswith(ADDED_REASONS) for r in q.reasons))}
+        added = {q.track.id: q for q in p.queue if any(r.startswith(ADDED_REASONS) for r in q.reasons)
+                 or (q.track.id not in pool and q.track.id not in TRACK_CATALOG)}
         # The catalog is the padding source when guests bring fewer tracks than the playlist size.
         padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool and tid not in added]
         ranked = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()] + padding,
@@ -302,6 +303,9 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
                 credit = [r for r in old.reasons if r.startswith(ADDED_REASONS)]
                 item.reasons = credit + item.reasons
                 item.added_by = old.added_by
+                if item.track is not old.track:  # also a guest's candidate: keep the source it was added with
+                    src = {k: getattr(old.track, k) for k in ("uri", "youtube_id", "album_art") if getattr(old.track, k)}
+                    item.track = item.track.model_copy(update=src)
                 # Older saves have no added_by: find the guest by the name in the credit.
                 name = credit[0].split(" by ", 1)[1] if credit else ""
                 owners[item.track.id] = old.added_by or ("host" if name == "Host" else names.get(name, name))

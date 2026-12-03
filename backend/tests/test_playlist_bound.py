@@ -188,3 +188,38 @@ def test_older_saves_without_added_by_find_the_owner_by_the_credit_name(client: 
     # get turns of its own on top of Ann's).
     assert 1 <= len(ann_tracks) <= -(-25 // 3) and ann_tracks <= set(mine)
     assert len(bo & ids) >= 25 // 3 and len(cy & ids) >= 25 // 3
+
+
+def test_a_hand_added_track_in_another_guests_candidates_keeps_its_credit_and_adders_turn(client: TestClient):
+    """README "How fairness works" step 1: a hand-added track keeps its "added by" credit and competes for its
+    adder's turns, also when the same catalog track is one of another guest's candidates."""
+    code = _generate(client, AVAILABLE_GENRES[:7])  # seven guests, trimmed to 25 by turns
+    hdr = host_headers(code)
+    first, second = PARTIES[code].members[:2]
+    ids = {q.track.id for q in PARTIES[code].queue}
+    # A track of the first guest's candidates that lost every turn in the first Generate.
+    track = next(t for t in reversed(first.candidate_tracks) if t.id not in ids)
+    second_key = next(k for k, uid in PARTIES[code].member_keys.items() if uid == second.id)
+    sent = {**track.model_dump(), "youtube_id": "abcdefghijk"}  # as added from a YouTube match
+    added = client.post(f"/party/{code}/add-track", headers={"X-User-Key": second_key}, json=sent)
+    assert added.json()["added"]
+
+    for _ in range(2):  # and it stays credited when Generate runs again
+        assert client.post(f"/party/{code}/generate-queue", headers=hdr).status_code == 200
+        item = next((q for q in PARTIES[code].queue if q.track.id == track.id), None)
+        assert item is not None, "the hand-added track was dropped"
+        assert f"added by {second.display_name}" in item.reasons
+        assert item.added_by == second.id
+        assert item.track.youtube_id == "abcdefghijk"  # it keeps the source it was added with
+        assert len(PARTIES[code].queue) == 25
+
+
+def test_a_hand_added_track_that_is_another_guests_candidate_is_a_turn_for_its_adder_only():
+    users = [UserProfile(id=u, display_name=u, candidate_tracks=[Track(id=f"{u}{i}", name="t", artist="x") for i in range(10)])
+             for u in ("a", "b")]
+    ranked = [_item(f"{u}{i}", 0.9 - i * 0.01 - (0.001 if u == "b" else 0)) for u in ("a", "b") for i in range(10)]
+    ranked.sort(key=lambda q: q.score, reverse=True)
+    # b added a0 by hand: a0 is b's turn, so a still gets five turns with its other tracks.
+    out = select_playlist(ranked, users, keep=set(), target=10, added={"a0": "b"})
+    ids = {q.track.id for q in out}
+    assert ids == {"a1", "a2", "a3", "a4", "a5", "a0", "b0", "b1", "b2", "b3"}

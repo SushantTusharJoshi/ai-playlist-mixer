@@ -102,7 +102,8 @@ def select_playlist(ranked: list[QueueItem], users: list[UserProfile], keep: set
     - Many: guests take turns (join order, then the host and anyone else who added tracks).
       On a turn a guest takes their best-scored remaining hand-added track, or else their
       best-scored remaining own candidate, so every guest gets an even share before anyone
-      gets more, and hand-adding many tracks cannot crowd the others out. Hand-added tracks
+      gets more, and hand-adding many tracks cannot crowd the others out. A hand-added track that
+      is also another guest's candidate is a turn for its adder only. Hand-added tracks
       that did not win a turn are left out of this playlist (a choice the owner can change).
     """
     added = added or {}
@@ -135,7 +136,8 @@ def select_playlist(ranked: list[QueueItem], users: list[UserProfile], keep: set
         guest_ids = {u.id for u in users}
         others = list(dict.fromkeys(added[q.track.id] for q in pool
                                     if q.track.id in added and added[q.track.id] not in guest_ids))
-        own = [hand_added(u.id) + best_first(t.id for t in u.candidate_tracks) for u in users]
+        # A hand-added track is its adder's turn only, even when it is also in another guest's candidates.
+        own = [hand_added(u.id) + best_first(t.id for t in u.candidate_tracks if t.id not in added) for u in users]
         own += [hand_added(who) for who in others]
         picked_ids: list[str] = []
         while len(picked_ids) < slots and any(own):
