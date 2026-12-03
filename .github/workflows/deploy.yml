@@ -61,6 +61,8 @@ jobs:
         if: ${{ env.RAILWAY_TOKEN != '' }}
         run: |
           echo "Deploying ${DEPLOY_SHA} to Railway service ai-playlist-mixer"
+          # railway up uploads files, so Railway has no RAILWAY_GIT_COMMIT_SHA; /health reads this file instead
+          printf '%s\n' "$DEPLOY_SHA" > backend/BUILD_COMMIT
           railway up backend --path-as-root --service ai-playlist-mixer --detach
 
       # The old deployment keeps serving until the new one is live, so a 200 here

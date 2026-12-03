@@ -18,6 +18,7 @@ from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key, te
 from app.agents.profile_agent import ProfileAgent
 from app.agents.ranking_agent import RankingAgent, best_replacement, playlist_target, select_playlist
 from app.agents.voting_agent import VotingAgent, vote_boost
+from app.build_info import live_commit
 from app.config import settings
 from app.data import AVAILABLE_GENRES, GENRE_DEFAULTS, PARTIES, TRACK_CATALOG, tracks_for_genre
 from app.ml.features import cluster_guests, user_similarity_matrix
@@ -141,8 +142,8 @@ def _qi(q: QueueItem) -> dict:
 # ── Health ────────────────────────────────────────
 @app.get("/health")
 def health():
-    return {"ok":True,"v":"1.0.0","spotify":spotify_is_configured(),"ai":llm_agent is not None,
-            "persistence":room_store.enabled}
+    return {"ok":True,"v":"1.0.0","commit":live_commit(),"spotify":spotify_is_configured(),
+            "ai":llm_agent is not None,"persistence":room_store.enabled}
 
 @app.get("/genres")
 def list_genres():
