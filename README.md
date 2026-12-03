@@ -221,6 +221,10 @@ Interview-critical functions carry a header (`What it does`, `Catch it`, `Card`)
 
 ---
 
+## Phone layout
+
+Guests use their phones, so the guest and host pages are checked at 375 px wide. Under 640 px every button, chip, field, vote arrow, player button, the seek bar and the join link under the QR code are at least 44 px in both directions, queue rows wrap their buttons onto a second line, and long names and tags break instead of widening the page; the page keeps 200 px free under the content for the player bar (about 178 px tall at 375 px). `frontend/lib/phone-layout.test.ts` checks these rules in `globals.css` and that no page or component sets a fixed width wider than 343 px or an unclipped no-wrap line. On 2026-12-02 a local production build was measured at 375 px in headless Chrome (joined guest page, guest page with the leave question open, join form, host page, each with a track playing and 7 guests with long names): no horizontal scroll and no control under 44 px, where the build before this change had 12 to 92 controls under 44 px per view. Real phones were not tested.
+
 ## Privacy
 
 Party, host and admin pages are private links: they send `noindex` in both a meta tag and an `X-Robots-Tag` header, so search engines do not list them (`frontend/lib/noindex.test.ts`).

@@ -19,7 +19,7 @@ export default function JoinQr({ url, code }: { url: string; code: string }) {
         style={{ borderRadius: 8, background: '#fff' }} />
       <figcaption style={{ flex: '1 1 200px', minWidth: 0, fontSize: 13, color: 'var(--tx2)' }}>
         <div style={{ marginBottom: 6 }}>Scan with a phone camera to join, or open this link:</div>
-        <a href={url} style={{ color: 'var(--tx)', wordBreak: 'break-all', fontFamily: 'monospace' }}>{url}</a>
+        <a href={url} className="qr-link" style={{ color: 'var(--tx)', wordBreak: 'break-all', fontFamily: 'monospace' }}>{url}</a>
       </figcaption>
     </figure>
   );

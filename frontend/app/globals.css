@@ -104,7 +104,7 @@ a{color:var(--ac);text-decoration:none}
 
 /* Responsive */
 @media(max-width:640px){
-  .container{padding:14px 12px;padding-bottom:180px}
+  .container{padding:14px 12px;padding-bottom:200px}
   .page-header{gap:8px;margin-bottom:16px}
   .page-header h1{font-size:18px}
   .track-row{gap:8px;padding:8px 10px}
@@ -117,4 +117,13 @@ a{color:var(--ac);text-decoration:none}
   .player-video{bottom:200px}
   .landing h1{font-size:26px}
   .cluster-grid{grid-template-columns:1fr}
+  /* Phones (checked at 375 px): 44 px touch targets, and long names wrap instead of widening the page */
+  .btn,.user-chip,.player-toggle,.input{min-height:44px}
+  .btn{min-width:44px}
+  .btn-vote,.player-btn{width:44px;height:44px}
+  .track-row{flex-wrap:wrap;justify-content:flex-end}
+  .track-info{flex:1 1 140px}
+  .tag,.user-chip{max-width:100%;overflow-wrap:anywhere}
+  .player-seek{height:44px}
+  .qr-link{display:inline-block;min-height:44px;padding:12px 0}
 }
