@@ -2,7 +2,7 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
-import { GAVE_UP_MESSAGE, RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
+import { GAVE_UP_MESSAGE, RETRYING_MESSAGE, hasStoredSeat, leaveParty, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
 import { joinErrorMessage, voteErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
@@ -33,6 +33,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [restoreMsg, setRestoreMsg] = useState('');
   const [voted, setVoted] = useState<Record<string, number>>({});
   const [voteMsg, setVoteMsg] = useState('');
+  // Leave asks on the page itself (no native dialog): 'idle', then 'confirm', then 'leaving'.
+  const [leaveStep, setLeaveStep] = useState<'idle' | 'confirm' | 'leaving'>('idle');
+  const [leaveMsg, setLeaveMsg] = useState('');
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [showDrop, setShowDrop] = useState(false);
@@ -118,6 +121,16 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       setVoted(p => ({ ...p, [tid]: v })); setVoteMsg('');
       if (d.queue) setQueue(d.queue);
     } catch (e) { setVoteMsg(voteErrorMessage(e)); }
+  }
+
+  async function leave() {
+    setLeaveStep('leaving'); setLeaveMsg('');
+    const r = await leaveParty(code, userKey, api);
+    if (r === 'left') {
+      setUserId(''); setUserKey(''); setVoted({}); setAdded(new Set());
+      setJoinMsg('You left the party. Your votes and added songs stay.');
+    } else setLeaveMsg('Could not reach the party. Check your connection and try again.');
+    setLeaveStep('idle');
   }
 
   function onSearch(val: string) {
@@ -207,7 +220,19 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       <div className="page-header">
         <h1>Party</h1><span className="code">{code}</span>
         <span style={{ fontSize: 12, color: 'var(--tx2)', marginLeft: 'auto' }}>{members.length} listeners</span>
+        {leaveStep === 'idle' && <button className="btn btn-sm btn-secondary" onClick={() => setLeaveStep('confirm')}>Leave</button>}
       </div>
+
+      {leaveStep !== 'idle' && (
+        <div className="card" role="alertdialog" aria-labelledby="leave-q">
+          <p id="leave-q" style={{ fontSize: 14, marginBottom: 12 }}>Leave the party? Your seat goes to someone else. Your votes and added songs stay.</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={leave} disabled={leaveStep === 'leaving'}>{leaveStep === 'leaving' ? 'Leaving...' : 'Yes, leave'}</button>
+            <button className="btn btn-secondary" onClick={() => setLeaveStep('idle')} disabled={leaveStep === 'leaving'}>Stay</button>
+          </div>
+        </div>
+      )}
+      {leaveMsg && <p role="alert" style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{leaveMsg}</p>}
 
       <div className="card">
         <div className="card-title">In the room</div>

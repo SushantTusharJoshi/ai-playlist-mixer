@@ -73,7 +73,8 @@ class SkipRecord(BaseModel):
     at: float = 0
 
 class AuditEntry(BaseModel):
-    """One host action kept in the party's history (today: a veto)."""
+    """One action kept in the party's history: a host veto, or a guest leaving ("leave", with the
+    guest's name in `name`, their user id in `by`, and no track)."""
     action: str
     track_id: str
     name: str = ""

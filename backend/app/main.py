@@ -253,6 +253,21 @@ def me(code: str, x_user_key: str | None = Header(None)):
         votes = {k[len(own):]: v for k, v in p.vote_choices.items() if k.startswith(own)}
         return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre, "votes": votes}
 
+# A guest leaves: the seat is free for someone else and the key stops working. What the guest did stays:
+# their votes still count, and tracks they added keep their "added by" credit. The party history says who left.
+@app.post("/party/{code}/leave")
+@mutates(_store, PARTIES)
+def leave(code: str, x_user_key: str | None = Header(None)):
+    p = _party(code)
+    uid = p.member_keys.get(x_user_key or "")
+    m = next((m for m in p.members if m.id == uid), None) if uid else None
+    if m is None: raise HTTPException(401, "Join the party first")
+    p.members.remove(m)
+    del p.member_keys[x_user_key]
+    p.audit_log.append(AuditEntry(action="leave", track_id="", name=m.display_name, by=m.id, at=time.time()))
+    del p.audit_log[:-AUDIT_MAX]
+    return {"left": True, "members": [{"id":x.id,"display_name":x.display_name,"genre":x.genre} for x in p.members]}
+
 @app.get("/party/{code}/utm")
 def utm_counts(code: str, x_host_key: str | None = Header(None)):
     """Host only: how many joins came from each campaign tag. Aggregated counts, no guest data."""

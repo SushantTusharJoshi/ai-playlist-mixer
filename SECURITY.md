@@ -179,8 +179,9 @@ real secrets; `.env.example` holds placeholders only.
 - Guest key on one device: a guest's seat is the user key in that browser's
   `localStorage`. `GET /party/{code}/me` accepts only that key, never a name, so
   nobody can take a seat by typing the same name. A guest who clears site data
-  or switches phones joins as a new member and the old seat stays taken (there
-  is no leave route).
+  or switches phones joins as a new member and the old seat stays taken (only
+  the device that holds the key can leave and free it: `POST /party/{code}/leave`
+  with `X-User-Key`, after which that key gets 401 everywhere).
 - Tokens at rest: Spotify tokens live in server memory only. The room-state
   file (see README, Reliability) leaves them out, so after a restart the host
   reconnects Spotify. The file does hold host and guest keys, so the volume it

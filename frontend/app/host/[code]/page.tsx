@@ -9,11 +9,12 @@ import { vetoErrorMessage } from '@/lib/errors';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
-import { POLL_INTERVAL_MS } from '@/lib/room';
+import { POLL_INTERVAL_MS, leftGuests, type LeftGuest } from '@/lib/room';
 
 export default function HostPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
   const [members, setMembers] = useState<any[]>([]);
+  const [left, setLeft] = useState<LeftGuest[]>([]);  // guests who left, from the party history
   const [queue, setQueue] = useState<any[]>([]);
   const [summary, setSummary] = useState('');
   const [generating, setGenerating] = useState(false);
@@ -56,6 +57,9 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   }, [code]);
 
   useEffect(() => { poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
+  // Who left is read from the party view only when the member list changes, not on every poll.
+  const memberIds = members.map((m: any) => m.id).join(',');
+  useEffect(() => { api(`/party/${code}`).then(d => setLeft(leftGuests(d.audit_log))).catch(() => {}); }, [code, memberIds]);
   useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
   useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
@@ -96,6 +100,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
       <div className="card"><div className="card-title">Listeners ({members.length})</div>
         {members.length === 0 ? <p style={{ color: 'var(--tx2)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{members.map((m: any) => (<span key={m.id} className="user-chip active">{m.display_name}{m.genre && <span className="tag" style={{ marginLeft: 4 }}>{m.genre}</span>}</span>))}</div>}
+        {left.length > 0 && <p style={{ color: 'var(--tx2)', fontSize: 12, marginTop: 10 }}>Left the party: {left.map(g => g.name).join(', ')}</p>}
       </div>
 
       <div className="card" ref={dropRef} style={{ position: 'relative' }}><div className="card-title">Search {src.includes('spotify') && <span className="tag green">Spotify</span>}{src.includes('youtube') && <span className="tag" style={{ background: 'rgba(255,0,0,0.1)', color: '#f44', marginLeft: 4 }}>YouTube</span>}</div>

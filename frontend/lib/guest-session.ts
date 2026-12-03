@@ -80,3 +80,17 @@ export async function restoreWithRetry(code: string, call: Call, opts: {
     await opts.wait();
   }
 }
+
+// Leave the party: the server frees the seat and stops the key working; the stored key goes too.
+// The guest's votes and added songs stay in the party, credited to them.
+//   'left'     done, or the server already did not know the key or the party (401, 404)
+//   'offline'  no answer: still a member, the key is kept so the guest can try again
+export async function leaveParty(code: string, userKey: string, call: Call): Promise<'left' | 'offline'> {
+  try {
+    await call(`/party/${code}/leave`, { method: 'POST', headers: { 'X-User-Key': userKey } });
+  } catch (e: any) {
+    if (e?.status !== 401 && e?.status !== 404) return 'offline';
+  }
+  forgetUserKey(code);
+  return 'left';
+}
