@@ -219,6 +219,10 @@ def join(code: str, req: JoinRequest):
     # DECISION: at most 9 guests, 10 people with the host (checked under STATE_LOCK, so parallel joins cannot overshoot)
     if len(p.members) >= MAX_GUESTS:
         raise HTTPException(400, f"Party is full ({MAX_GUESTS} guests plus the host, {MAX_GUESTS + 1} people)")
+    # DECISION: a lifetime cap on joins, so joining and leaving again and again cannot grow the party without limit
+    # (older saves have no count: the members they hold are joins too)
+    if max(p.joins, len(p.members)) >= settings.max_joins_per_party:
+        raise HTTPException(409, "This party cannot take more new guests. Ask the host to start a new party.")
     # STEP: build the guest's taste profile from the genre defaults; with no genre the guest brings no
     # candidates of their own, has neutral taste, and the playlist is padded from the catalog
     d = GENRE_DEFAULTS.get(genre, NO_GENRE)
@@ -231,6 +235,7 @@ def join(code: str, req: JoinRequest):
     u = profile_agent.normalize_dummy_user(u)
     p.members.append(u)
     p.member_keys[user_key] = uid
+    p.joins = max(p.joins, len(p.members) - 1) + 1
     # STEP: count the join's UTM tags, if any; only the count is kept, nothing ties it to this guest
     utm_key = req.utm.key() if req.utm else None
     if utm_key:
@@ -252,6 +257,27 @@ def me(code: str, x_user_key: str | None = Header(None)):
         own = f"{m.id}|"  # vote_choices keys are "voter|track"
         votes = {k[len(own):]: v for k, v in p.vote_choices.items() if k.startswith(own)}
         return {"user_id": m.id, "display_name": m.display_name, "genre": m.genre, "votes": votes}
+
+LEFT_MAX = 50  # leave records kept per party (joins are capped too, so this is rarely reached)
+
+# A guest leaves: the seat is free for someone else and the key stops working. What the guest did stays:
+# their votes still count, and tracks they added keep their "added by" credit. `left_log` says who left.
+@app.post("/party/{code}/leave")
+@mutates(_store, PARTIES)
+def leave(code: str, x_user_key: str | None = Header(None)):
+    p = _party(code)
+    uid = p.member_keys.get(x_user_key or "")
+    m = next((m for m in p.members if m.id == uid), None) if uid else None
+    if m is None: raise HTTPException(401, "Join the party first")
+    p.members.remove(m)
+    del p.member_keys[x_user_key]
+    # Their net votes stay in p.votes; their own choices are dropped, since nobody can change them any more.
+    own = f"{m.id}|"
+    for k in [k for k in p.vote_choices if k.startswith(own)]:
+        del p.vote_choices[k]
+    p.left_log.append(AuditEntry(action="leave", track_id="", name=m.display_name, by=m.id, at=time.time()))
+    del p.left_log[:-LEFT_MAX]
+    return {"left": True, "members": [{"id":x.id,"display_name":x.display_name,"genre":x.genre} for x in p.members]}
 
 @app.get("/party/{code}/utm")
 def utm_counts(code: str, x_host_key: str | None = Header(None)):
@@ -283,12 +309,13 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         if not p.members: raise HTTPException(400, "Add guests first")
 
         votes = voting_agent.get_votes(p)
-        # Tracks guests added by hand are not in anyone's candidate pool: rank them with the rest
-        # and keep their source and "added by" credit; they then compete for their adder's turns. A catalog track
-        # with no credit was padding from an earlier Generate: it competes again like any candidate.
+        # Tracks guests added by hand are ranked with the rest and keep their source and "added by" credit;
+        # they then compete for their adder's turns, even when the same track is also in another guest's
+        # candidates. A catalog track with no credit was padding or a candidate from an earlier Generate:
+        # it competes again like any candidate.
         pool = {t.id for u in p.members for t in u.candidate_tracks}
-        added = {q.track.id: q for q in p.queue if q.track.id not in pool
-                 and (q.track.id not in TRACK_CATALOG or any(r.startswith(ADDED_REASONS) for r in q.reasons))}
+        added = {q.track.id: q for q in p.queue if any(r.startswith(ADDED_REASONS) for r in q.reasons)
+                 or (q.track.id not in pool and q.track.id not in TRACK_CATALOG)}
         # The catalog is the padding source when guests bring fewer tracks than the playlist size.
         padding = [t for tid, t in TRACK_CATALOG.items() if tid not in pool and tid not in added]
         ranked = ranking_agent.rank(p.members, votes=votes, extra=[q.track for q in added.values()] + padding,
@@ -302,6 +329,9 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
                 credit = [r for r in old.reasons if r.startswith(ADDED_REASONS)]
                 item.reasons = credit + item.reasons
                 item.added_by = old.added_by
+                if item.track is not old.track:  # also a guest's candidate: keep the source it was added with
+                    src = {k: getattr(old.track, k) for k in ("uri", "youtube_id", "album_art") if getattr(old.track, k)}
+                    item.track = item.track.model_copy(update=src)
                 # Older saves have no added_by: find the guest by the name in the credit.
                 name = credit[0].split(" by ", 1)[1] if credit else ""
                 owners[item.track.id] = old.added_by or ("host" if name == "Host" else names.get(name, name))

@@ -36,5 +36,8 @@ class Settings(BaseSettings):
     # Set to an empty string to turn persistence off.
     room_state_path: str = "data/rooms.json"
     room_idle_ttl_seconds: int = 6 * 3600
+    # Joins a party accepts over its whole life (3 x MAX_GUESTS in main.py). Leaving frees a seat, so without
+    # a lifetime cap one device could join and leave without limit and grow the party file and its votes.
+    max_joins_per_party: int = 27
 
 settings = Settings()

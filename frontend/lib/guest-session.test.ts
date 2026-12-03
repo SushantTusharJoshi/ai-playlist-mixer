@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { RETRYING_MESSAGE, forgetUserKey, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey } from './guest-session.ts';
+import { GAVE_UP_MESSAGE, RESTORE_MAX_TRIES, RETRYING_MESSAGE, forgetUserKey, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey } from './guest-session.ts';
 import { api } from './api.ts';
 import { voteErrorMessage } from './errors.ts';
 
@@ -197,4 +197,43 @@ test('a refused vote reads as a plain sentence, never the raw reply', () => {
   assert.equal(voteErrorMessage(fail('Track is not in the queue')), 'That track already left the queue');
   assert.equal(voteErrorMessage(fail('Join the party first')), 'Your seat was not found. Reload the page to join again.');
   assert.equal(voteErrorMessage(new TypeError('Failed to fetch')), 'Could not vote. Check your connection and try again.');
+});
+
+// Night 2, item 2: an unexpected status (a 500 that never clears, a 403) made the page retry forever.
+test('the seat check stops after a few tries with no answer, and keeps the key for Join', async () => {
+  assert.ok(RESTORE_MAX_TRIES >= 2 && RESTORE_MAX_TRIES <= 10);
+  for (const call of [failWith(500, 'Internal Server Error'), failWith(403, 'Forbidden'), async () => ({})]) {
+    store.clear(); blocked = false;
+    saveUserKey('ABC123', 'key-zoe');
+    let tries = 0, offline = 0, waits = 0;
+    const counted = async () => { tries += 1; return call(); };
+    const r = await restoreWithRetry('ABC123', counted, {
+      onOffline: () => { offline += 1; }, wait: async () => { waits += 1; }, stopped: () => false });
+    assert.equal(r, 'offline');
+    assert.deepEqual([tries, offline, waits], [RESTORE_MAX_TRIES, RESTORE_MAX_TRIES, RESTORE_MAX_TRIES - 1]);
+    assert.equal(loadUserKey('ABC123'), 'key-zoe');
+  }
+  store.clear(); saveUserKey('ABC123', 'key-zoe');
+  let n = 0;
+  assert.equal(await restoreWithRetry('ABC123', async () => { n += 1; throw new TypeError('Failed to fetch'); },
+    { onOffline: () => {}, wait: async () => {}, stopped: () => false, maxTries: 2 }), 'offline');
+  assert.equal(n, 2);
+});
+
+test('after the retries stop the join form shows a plain message and a button that tries the stored seat again', () => {
+  assert.doesNotMatch(GAVE_UP_MESSAGE, /[\u2013\u2014]/);
+  assert.match(guest, /setRestoreMsg\(r === 'offline' \? GAVE_UP_MESSAGE : ''\); setRestoring\('done'\);/);
+  const form = guest.slice(guest.indexOf('if (!userId) {'));
+  assert.match(form, /\{restoreMsg && hasStoredSeat\(code\) && \(\n\s*<div role="status"/);
+  assert.match(form, /<p [^>]*>\{restoreMsg\}<\/p>\n\s*<button className="btn btn-secondary" onClick=\{retrySeat\}/);
+  const i = guest.indexOf('async function retrySeat(');
+  const fn = guest.slice(i, guest.indexOf('\n  }\n', i));
+  // the same key, checked by the key alone: never a join, never a name
+  assert.match(fn, /const back = await restoreGuest\(code, api\);/);
+  assert.match(fn, /if \(typeof back === 'object'\) \{ adopt\(back\);/);
+  assert.doesNotMatch(fn, /\/join`|userName/);
+  // Join still checks the stored seat before it sends a join
+  const j = guest.indexOf('async function joinParty(');
+  const join = guest.slice(j, guest.indexOf('\n  }\n', j));
+  assert.ok(join.indexOf('restoreGuest(code, api)') >= 0 && join.indexOf('restoreGuest(code, api)') < join.indexOf('/join`'));
 });

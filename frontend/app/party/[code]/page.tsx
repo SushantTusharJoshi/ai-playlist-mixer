@@ -2,12 +2,13 @@
 import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
-import { RETRYING_MESSAGE, hasStoredSeat, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
+import { GAVE_UP_MESSAGE, RETRYING_MESSAGE, hasStoredSeat, leaveParty, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
 import { joinErrorMessage, voteErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
 import { MAX_GUESTS, POLL_INTERVAL_MS } from '@/lib/room';
+import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 export default function PartyPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -33,6 +34,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   const [restoreMsg, setRestoreMsg] = useState('');
   const [voted, setVoted] = useState<Record<string, number>>({});
   const [voteMsg, setVoteMsg] = useState('');
+  // Leave asks on the page itself (no native dialog): 'idle', then 'confirm', then 'leaving'.
+  const [leaveStep, setLeaveStep] = useState<'idle' | 'confirm' | 'leaving'>('idle');
+  const [leaveMsg, setLeaveMsg] = useState('');
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [showDrop, setShowDrop] = useState(false);
@@ -61,7 +65,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
   useEffect(() => { rememberUtm(window.location.search); }, []);
   // A guest who reloads or comes back keeps their seat: the stored key is checked with the server.
-  // With no answer (offline, a 502 during a deploy) it says so and tries again after the next poll interval.
+  // With no answer (offline, a 502 during a deploy) it says so and tries again after the next poll interval,
+  // up to RESTORE_MAX_TRIES times; then the join form shows with GAVE_UP_MESSAGE and the key stays stored.
   useEffect(() => {
     let stopped = false;
     if (!hasStoredSeat(code)) { setRestoring('done'); return; }
@@ -73,7 +78,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     }).then(r => {
       if (stopped) return;
       if (typeof r === 'object') adopt(r);
-      setRestoreMsg(''); setRestoring('done');
+      setRestoreMsg(r === 'offline' ? GAVE_UP_MESSAGE : ''); setRestoring('done');
     });
     return () => { stopped = true; };
   }, [code]);
@@ -85,9 +90,18 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
 
   function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); setVoted(g.votes); }
 
+  // After the seat check gave up: the same stored key, checked once more, with no name needed.
+  async function retrySeat() {
+    setJoining(true); setJoinMsg('');
+    const back = await restoreGuest(code, api);
+    if (typeof back === 'object') { adopt(back); setRestoreMsg(''); poll(); }
+    else if (back === 'none') { setRestoreMsg(''); setJoinMsg('Your seat was not found. Enter your name to join.'); }
+    setJoining(false);
+  }
+
   async function joinParty() {
     if (!userName.trim()) return;
-    setJoining(true); setJoinMsg('');
+    setJoining(true); setJoinMsg(''); setRestoreMsg('');
     try {
       // A key from an earlier visit is the same seat, never a new one: use it instead of joining again.
       const back = await restoreGuest(code, api);
@@ -108,6 +122,16 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       setVoted(p => ({ ...p, [tid]: v })); setVoteMsg('');
       if (d.queue) setQueue(d.queue);
     } catch (e) { setVoteMsg(voteErrorMessage(e)); }
+  }
+
+  async function leave() {
+    setLeaveStep('leaving'); setLeaveMsg('');
+    const r = await leaveParty(code, userKey, api);
+    if (r === 'left') {
+      setUserId(''); setUserKey(''); setVoted({}); setAdded(new Set());
+      setJoinMsg('You left the party. Your votes and added songs stay.');
+    } else setLeaveMsg('Could not reach the party. Check your connection and try again.');
+    setLeaveStep('idle');
   }
 
   function onSearch(val: string) {
@@ -149,6 +173,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // Separate user-added tracks from ML-generated
   const userAdded = queue.filter(q => (q.reasons || []).some((r: string) => r.startsWith('added by')));
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
+  const energy = energyTransitions(queue);
 
   if (!userId && restoring !== 'done') {
     return <div className="container">{restoring === 'checking' &&
@@ -165,6 +190,12 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
           <h1 style={{ fontSize: 26, marginBottom: 4 }}>Join Party</h1>
           <span className="code" style={{ fontSize: 16, marginBottom: 28 }}>{code}</span>
           <p style={{ color: 'var(--tx2)', marginBottom: 8, fontSize: 13 }}>{members.length} already here</p>
+          {restoreMsg && hasStoredSeat(code) && (
+            <div role="status" style={{ textAlign: 'center', marginBottom: 18, maxWidth: 320 }}>
+              <p style={{ color: 'var(--tx)', fontSize: 13, marginBottom: 10 }}>{restoreMsg}</p>
+              <button className="btn btn-secondary" onClick={retrySeat} disabled={joining}>Try my seat again</button>
+            </div>
+          )}
           <input className="input" placeholder="Your name" value={userName} maxLength={40}
             onChange={e => setUserName(e.target.value)}
             style={{ maxWidth: 300, marginBottom: 18, textAlign: 'center', fontSize: 15 }}
@@ -191,7 +222,19 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       <div className="page-header">
         <h1>Party</h1><span className="code">{code}</span>
         <span style={{ fontSize: 12, color: 'var(--tx2)', marginLeft: 'auto' }}>{members.length} listeners</span>
+        {leaveStep === 'idle' && <button className="btn btn-sm btn-secondary" onClick={() => setLeaveStep('confirm')}>Leave</button>}
       </div>
+
+      {leaveStep !== 'idle' && (
+        <div className="card" role="alertdialog" aria-labelledby="leave-q">
+          <p id="leave-q" style={{ fontSize: 14, marginBottom: 12 }}>Leave the party? Your seat goes to someone else. Your votes and added songs stay.</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button className="btn btn-primary" onClick={leave} disabled={leaveStep === 'leaving'}>{leaveStep === 'leaving' ? 'Leaving...' : 'Yes, leave'}</button>
+            <button className="btn btn-secondary" onClick={() => setLeaveStep('idle')} disabled={leaveStep === 'leaving'}>Stay</button>
+          </div>
+        </div>
+      )}
+      {leaveMsg && <p role="alert" style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--tx)', textAlign: 'center' }}>{leaveMsg}</p>}
 
       <div className="card">
         <div className="card-title">In the room</div>
@@ -269,6 +312,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
                   <div className="track-artist">{item.artist}</div>
                   <div className="track-meta">
                     {(item.genres || []).slice(0, 2).map((g: string) => <span key={g} className="tag">{g}</span>)}
+                    {energy[item.track_id] && <span className={`tag${energy[item.track_id].big ? ' warn' : ''}`} title={energyLabel(energy[item.track_id])} aria-label={energyLabel(energy[item.track_id])}>{energyText(energy[item.track_id])}</span>}
                     {(item.reasons || []).filter((r: string) => r.startsWith('added by')).map((r: string) => (
                       <span key={r} className="tag accent">{r}</span>
                     ))}

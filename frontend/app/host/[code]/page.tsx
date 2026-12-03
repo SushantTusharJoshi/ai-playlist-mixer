@@ -9,11 +9,13 @@ import { vetoErrorMessage } from '@/lib/errors';
 import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
-import { POLL_INTERVAL_MS } from '@/lib/room';
+import { POLL_INTERVAL_MS, leftGuests, type LeftGuest } from '@/lib/room';
+import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 export default function HostPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
   const [members, setMembers] = useState<any[]>([]);
+  const [left, setLeft] = useState<LeftGuest[]>([]);  // guests who left, from the party history
   const [queue, setQueue] = useState<any[]>([]);
   const [summary, setSummary] = useState('');
   const [generating, setGenerating] = useState(false);
@@ -56,6 +58,9 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   }, [code]);
 
   useEffect(() => { poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
+  // Who left is read from the party view only when the member list changes, not on every poll.
+  const memberIds = members.map((m: any) => m.id).join(',');
+  useEffect(() => { api(`/party/${code}`).then(d => setLeft(leftGuests(d.left_log, d.members))).catch(() => {}); }, [code, memberIds]);
   useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
   useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
@@ -74,6 +79,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
 
   const displayQ = sortBy === 'votes' ? [...queue].sort((a, b) => b.votes - a.votes) : queue;
   const totalVotes = queue.reduce((s, q) => s + Math.abs(q.votes), 0);
+  const energy = energyTransitions(queue);  // in play order, also when the view is sorted by votes
   const nextTrack = upNextId ? queue.find(q => q.track_id === upNextId) : null;
   const prevTrack = prevId ? queue.find(q => q.track_id === prevId) : null;
 
@@ -96,6 +102,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
       <div className="card"><div className="card-title">Listeners ({members.length})</div>
         {members.length === 0 ? <p style={{ color: 'var(--tx2)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{members.map((m: any) => (<span key={m.id} className="user-chip active">{m.display_name}{m.genre && <span className="tag" style={{ marginLeft: 4 }}>{m.genre}</span>}</span>))}</div>}
+        {left.length > 0 && <p style={{ color: 'var(--tx2)', fontSize: 12, marginTop: 10 }}>Left the party: {left.map(g => g.name).join(', ')}</p>}
       </div>
 
       <div className="card" ref={dropRef} style={{ position: 'relative' }}><div className="card-title">Search {src.includes('spotify') && <span className="tag green">Spotify</span>}{src.includes('youtube') && <span className="tag" style={{ background: 'rgba(255,0,0,0.1)', color: '#f44', marginLeft: 4 }}>YouTube</span>}</div>
@@ -138,6 +145,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
                 <div className="track-meta">
                   {(item.genres || []).slice(0, 2).map((g: string) => <span key={g} className="tag">{g}</span>)}
                   {(item.matched_users || []).length > 0 && <span className="tag green">{item.matched_users.length}/{members.length}</span>}
+                  {energy[item.track_id] && <span className={`tag${energy[item.track_id].big ? ' warn' : ''}`} title={energyLabel(energy[item.track_id])} aria-label={energyLabel(energy[item.track_id])}>{energyText(energy[item.track_id])}</span>}
                   {(item.reasons || []).filter((r: string) => r.startsWith('added by') || r.startsWith('queued by')).map((r: string) => <span key={r} className="tag accent">{r}</span>)}
                   {isPlaying && <span className="tag green">playing</span>}
                   {isNext && <span className="tag" style={{ background: 'rgba(96,165,250,0.15)', color: 'var(--bl)' }}>up next</span>}

@@ -73,7 +73,8 @@ class SkipRecord(BaseModel):
     at: float = 0
 
 class AuditEntry(BaseModel):
-    """One host action kept in the party's history (today: a veto)."""
+    """One action kept in the party's history: a host veto (in `audit_log`), or a guest leaving (in
+    `left_log`: action "leave", the guest's name in `name`, their user id in `by`, and no track)."""
     action: str
     track_id: str
     name: str = ""
@@ -105,6 +106,10 @@ class PartySession(BaseModel):
     vetoed: set[str] = Field(default_factory=set)
     # Host actions, oldest first (vetoes with their replacement).
     audit_log: list[AuditEntry] = Field(default_factory=list)
+    # Guests who left, oldest first. Kept apart from audit_log, so leaves can never push veto records out.
+    left_log: list[AuditEntry] = Field(default_factory=list)
+    # Joins this party has accepted over its life (at most settings.max_joins_per_party).
+    joins: int = 0
     # Secret returned only to the device that created the party. Host-only
     # endpoints (playback, queue generation, Spotify token) require it.
     host_key: str = ""
