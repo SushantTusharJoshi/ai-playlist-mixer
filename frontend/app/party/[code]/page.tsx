@@ -48,10 +48,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // What it does: every 1.5 seconds pulls the room and changes only what changed, so playback does not restart.
   // Catch it: "Why polling instead of WebSockets, and how do you stop a poll from restarting the video?"
   // Card: docs/cards/polling-sync.md
-  const poll = useCallback(async () => {
-    try {
-      // STEP: one GET returns members, queue, summary and now playing
-      const d = await api(`/party/${code}/poll`);
+  const poll = useCallback(() => {
+    // STEP: one GET returns members, queue, summary and now playing
+    api(`/party/${code}/poll`).then(d => {
       setMembers(d.members || []);
       // DECISION: an empty queue in a reply never wipes the one on screen
       if (d.queue?.length) setQueue(d.queue);
@@ -59,7 +58,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       // DECISION: now playing goes to <Player>, which keeps it unless seq or updated_at moved on
       setIncomingNp(d.now_playing || null);
       setUpNextId(d.up_next_track_id ?? null);
-    } catch {}
+    }).catch(() => {});
   }, [code]);
 
   // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
@@ -69,6 +68,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // up to RESTORE_MAX_TRIES times; then the join form shows with GAVE_UP_MESSAGE and the key stays stored.
   useEffect(() => {
     let stopped = false;
+    // The stored key is read after hydration (the server render has no localStorage), so this effect sets the state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!hasStoredSeat(code)) { setRestoring('done'); return; }
     setRestoring('checking');
     restoreWithRetry(code, api, {

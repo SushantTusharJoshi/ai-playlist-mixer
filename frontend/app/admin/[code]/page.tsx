@@ -9,14 +9,13 @@ export default function AdminPage({ params }: { params: Promise<{ code: string }
   const [summary, setSummary] = useState('');
   const [cluster, setCluster] = useState<any>(null);
 
-  const poll = useCallback(async () => {
-    try {
-      const d = await api(`/party/${code}/poll`);
+  const poll = useCallback(() => {
+    api(`/party/${code}/poll`).then(d => {
       setMembers(d.members || []);
       if (d.queue?.length) setQueue(d.queue);
       setSummary(d.ai_summary || '');
       if (d.cluster_info) setCluster(d.cluster_info);
-    } catch {}
+    }).catch(() => {});
   }, [code]);
 
   useEffect(() => { poll(); const i = setInterval(poll, 5000); return () => clearInterval(i); }, [poll]);

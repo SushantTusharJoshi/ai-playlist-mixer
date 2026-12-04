@@ -1,5 +1,5 @@
 'use client';
-import { use, useEffect, useState, useCallback, useRef } from 'react';
+import { use, useEffect, useState, useCallback, useRef, useSyncExternalStore } from 'react';
 import { api, hostHeaders, loadHostKey } from '@/lib/api';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
@@ -10,6 +10,9 @@ import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
 import { POLL_INTERVAL_MS, leftGuests, type LeftGuest } from '@/lib/room';
+
+// The page URL and the host key never change while the page is open, so there is nothing to subscribe to.
+const noSubscribe = () => () => {};
 import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 export default function HostPage({ params }: { params: Promise<{ code: string }> }) {
@@ -20,7 +23,8 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const [summary, setSummary] = useState('');
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [origin, setOrigin] = useState('');  // set after mount: the server render has no window
+  // Read after hydration: the server render has no window ('' there).
+  const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => '');
   const [showQr, setShowQr] = useState(true);
   const [vetoMsg, setVetoMsg] = useState('');
   const [hasSpotify, setHasSpotify] = useState(false);
@@ -34,7 +38,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const dropRef = useRef<HTMLDivElement>(null);
   const [cooldown, setCooldown] = useState(0);
   const [sortBy, setSortBy] = useState<'score' | 'votes'>('score');
-  const [isHost, setIsHost] = useState<boolean | null>(null);  // null until localStorage is read
+  const isHost = useSyncExternalStore(noSubscribe, () => !!loadHostKey(code), () => null);  // null until localStorage is read
   // Playback lives in <Player>; the page only keeps what it needs to mark queue rows.
   const [incomingNp, setIncomingNp] = useState<any>(null);
   const [npId, setNpId] = useState('');
@@ -43,9 +47,8 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const player = useRef<PlayerHandle>(null);
   const onNowPlaying = useCallback((np: NowPlaying) => setNpId(np.track_id), []);
 
-  const poll = useCallback(async () => {
-    try {
-      const d = await api(`/party/${code}/poll`);
+  const poll = useCallback(() => {
+    api(`/party/${code}/poll`).then(d => {
       setMembers(d.members || []);
       if (d.queue?.length) setQueue(d.queue);
       setSummary(d.ai_summary || '');
@@ -54,15 +57,13 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
       setPrevId(d.prev_track_id ?? null);
       setHasSpotify(d.has_spotify || false);
       setCanResolve(!!d.can_resolve);
-    } catch {}
+    }).catch(() => {});
   }, [code]);
 
   useEffect(() => { poll(); const i = setInterval(poll, POLL_INTERVAL_MS); return () => clearInterval(i); }, [poll]);
   // Who left is read from the party view only when the member list changes, not on every poll.
   const memberIds = members.map((m: any) => m.id).join(',');
   useEffect(() => { api(`/party/${code}`).then(d => setLeft(leftGuests(d.left_log, d.members))).catch(() => {}); }, [code, memberIds]);
-  useEffect(() => { setIsHost(!!loadHostKey(code)); }, [code]);
-  useEffect(() => { setOrigin(window.location.origin); }, []);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
 
   function onSearch(val: string) { setSq(val); if (searchTimer.current) clearTimeout(searchTimer.current); if (!val.trim()) { setResults([]); setShowDrop(false); return; } searchTimer.current = setTimeout(async () => { try { const d = await api('/search', { method: 'POST', body: JSON.stringify({ query: val.trim(), limit: 10 }) }); setResults(d.results || []); setSrc(d.source || ''); setShowDrop(true); } catch {} }, 300); }
