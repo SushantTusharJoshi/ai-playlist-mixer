@@ -178,6 +178,25 @@ For Spotify sign-in, add this redirect URI in the Spotify app dashboard:
 http://localhost:8000/auth/spotify/callback
 ```
 
+### Browser smoke tests
+
+Playwright runs five smoke tests in Chromium against a local build (`frontend/e2e/`):
+
+- a guest reloads the page and keeps their seat;
+- in a full party a tenth person is refused, and a seated guest whose seat check failed gets back in with Try my seat again;
+- Leave asks first, then says "You left the party", and the seat is free for someone else;
+- the host page shows the join QR, its link text is the join URL, and the picture matches a QR rebuilt from that URL with the same library;
+- the player's Next and Previous move the room one track each, and a guest on a second browser follows.
+
+```bash
+cd frontend
+npm ci
+npx playwright install chromium   # once
+E2E_PYTHON=../backend/venv/bin/python npm run e2e   # any Python with backend/requirements.txt installed
+```
+
+`playwright.config.ts` starts both servers itself: the backend on `127.0.0.1:8100` with every provider key empty (local catalog and template summary, no Spotify, YouTube or LLM calls) and persistence off, and a production build of the site on `127.0.0.1:3100` with `NEXT_PUBLIC_API_BASE` pointing at that backend. `E2E_BASE_URL` and `E2E_API_BASE` move the ports; the config stops if either host is not `localhost` or `127.0.0.1`, and the tests block and fail on any browser request to another host. The YouTube IFrame API script is replaced at the network layer by a small fake player that records which videos it was asked to load; the tracks in the player test carry made-up video ids. On failure the HTML report is in `frontend/e2e/report` and traces in `frontend/e2e/test-results`. CI runs the same suite in `.github/workflows/e2e.yml` on pull requests and pushes to main, and uploads both folders when it fails.
+
 ---
 
 ## Deploy
