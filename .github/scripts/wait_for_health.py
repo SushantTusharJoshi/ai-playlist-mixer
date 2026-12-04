@@ -13,6 +13,7 @@ Standard library only.
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -31,7 +32,7 @@ def check(url: str, timeout: float = 10) -> tuple[int | None, str | None]:
             status, body = resp.status, resp.read(65536)
     except urllib.error.HTTPError as e:
         return e.code, None
-    except (urllib.error.URLError, OSError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return None, None
     try:
         commit = json.loads(body).get("commit")

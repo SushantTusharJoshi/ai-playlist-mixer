@@ -512,7 +512,7 @@ def veto(code: str, req: VetoRequest, x_host_key: str | None = Header(None)):
     ranked = ranking_agent.rank(p.members, votes=voting_agent.get_votes(p), extra=padding, skips=p.skips)
     # Not queued, not vetoed, not played already, not playing now.
     exclude = {q.track.id for q in p.queue} | p.vetoed | set(p.history) | {p.now_playing.track_id}
-    after = p.queue[idx] if idx < len(p.queue) else None  # the track that followed the vetoed one
+    after = p.queue[idx:idx + 2]  # the two tracks that followed the vetoed one
     item = best_replacement(ranked, exclude, p.queue[max(idx - 2, 0):idx], after)
     if item is not None:
         item.reasons = item.reasons + [VETO_REASON]

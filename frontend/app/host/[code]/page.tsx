@@ -11,10 +11,10 @@ import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
 import { POLL_INTERVAL_MS, leftGuests, type LeftGuest } from '@/lib/room';
 import { RATINGS_INTERVAL_MS, ratingSummary } from '@/lib/rating';
+import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 // The page URL and the host key never change while the page is open, so there is nothing to subscribe to.
 const noSubscribe = () => () => {};
-import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
 
 export default function HostPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);

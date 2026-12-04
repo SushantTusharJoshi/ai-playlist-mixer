@@ -361,7 +361,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
           ))}
         </div>
         <p style={{ fontSize: 12, color: 'var(--tx2)', marginTop: 8 }}>
-          1 is {RATING_WORDS[1]}, 5 is {RATING_WORDS[5]}. {myRating ? 'Thanks! Tap another number to change it.' : 'The host sees only the totals, never your answer.'}
+          1 is {RATING_WORDS[1]}, 5 is {RATING_WORDS[5]}. {myRating ? 'Thanks! Tap another number to change it.' : 'The host sees only totals, with no names.'}
         </p>
         {rateMsg && <p role="alert" style={{ marginTop: 8, fontSize: 13, color: 'var(--tx)' }}>{rateMsg}</p>}
       </div>

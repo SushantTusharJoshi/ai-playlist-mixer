@@ -74,14 +74,16 @@ class RankingAgent:
 
 
 def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[QueueItem],
-                     after: QueueItem | None = None) -> QueueItem | None:
+                     after: list[QueueItem] | None = None) -> QueueItem | None:
     """The best-scored track not in `exclude`, preferring one that shares no genre with `before`
     (the tracks just ahead of the empty slot), the same rule as the genre rerank. None if nothing is eligible.
 
     Energy, with the rerank's own rule: if that track steps more than MAX_ENERGY_JUMP from a neighbour (the
-    track just before the slot, or `after`, the track just after it), the best of the next ENERGY_LOOKAHEAD
-    tracks that also share no genre with `before` and step MAX_ENERGY_JUMP or less from both neighbours goes
-    in instead, as long as `after` still shares no genre with the two tracks before it (_next_turn_fits).
+    track just before the slot, or the first of `after`, the tracks just after it), the best of the next
+    ENERGY_LOOKAHEAD tracks that also share no genre with `before` and step MAX_ENERGY_JUMP or less from both
+    neighbours goes in instead, as long as the track after the slot still shares no genre with the two tracks
+    before it (_next_turn_fits) and the track after that shares no genre with it (the slot is one of its two
+    predecessors).
     The genre rule wins: with no track that fits it there is no energy step, and the best eligible track goes in.
     """
     eligible = [q for q in ranked if q.track.id not in exclude]
@@ -93,7 +95,8 @@ def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[Qu
     # DECISION: nothing fits the genre rule, so take the best eligible track anyway (no energy step then)
     if not fits:
         return eligible[0]
-    neighbours = [q.track.energy for q in before[-1:] + ([after] if after else [])]
+    after = after or []
+    neighbours = [q.track.energy for q in before[-1:] + after[:1]]
 
     def smooth(q: QueueItem) -> bool:
         return all(abs(q.track.energy - e) <= MAX_ENERGY_JUMP for e in neighbours)
@@ -102,8 +105,11 @@ def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[Qu
     # fits the genre rule with it
     if smooth(fits[0]):
         return fits[0]
-    nxt = [after] if after else []
-    return next((o for o in fits[1:] if smooth(o) and _next_turn_fits(before + [o], nxt, o, 2)), fits[0])
+    def keeps_after_apart(o: QueueItem) -> bool:
+        later = {g.lower() for q in after[1:2] for g in q.track.genres}
+        return _next_turn_fits(before + [o], after[:1], o, 2) and not {g.lower() for g in o.track.genres} & later
+
+    return next((o for o in fits[1:] if smooth(o) and keeps_after_apart(o)), fits[0])
 
 
 PLAYLIST_MIN, PLAYLIST_MAX = 20, 30

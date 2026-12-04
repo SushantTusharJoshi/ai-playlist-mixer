@@ -28,6 +28,12 @@ def test_both_jobs_run_on_pull_requests_and_never_with_pull_request_target():
         assert f"github.event_name == '{event}'" in GROQ["if"]
 
 
+def test_pull_requests_never_share_a_queue_with_main_runs():
+    """Review of PR #44: a pull request push in the same group would cancel a waiting main run."""
+    assert GROQ["concurrency"] == {"group": "party-summary-groq-${{ github.event.pull_request.number || 'main' }}",
+                                   "cancel-in-progress": False}
+
+
 def test_without_the_secret_only_the_skip_notice_runs():
     assert GROQ["env"]["GROQ_API_KEY"] == "${{ secrets.GROQ_API_KEY }}"
     notice = STEPS["Skip without a key"]

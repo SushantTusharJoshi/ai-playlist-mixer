@@ -33,7 +33,7 @@ def test_the_track_after_the_slot_counts_as_a_neighbour():
     after = item("z", 0.5, "latin", 0.95)
     ranked = [item("rock", 0.9, "rock", 0.5), item("edm", 0.8, "edm", 0.75)]
     assert best_replacement(ranked, set(), BEFORE).track.id == "rock"  # no track after: 0.5 to 0.5 is fine
-    assert best_replacement(ranked, set(), BEFORE, after).track.id == "edm"  # 0.5 to 0.95 is a jump; 0.75 fits both
+    assert best_replacement(ranked, set(), BEFORE, [after]).track.id == "edm"  # 0.5 to 0.95 is a jump; 0.75 fits both
 
 
 def test_the_genre_rule_wins_over_energy():
@@ -57,9 +57,20 @@ def test_a_smoother_track_that_would_clash_with_the_track_after_is_not_taken():
     after = item("z", 0.5, "edm", 0.5)
     ranked = [item("rock", 0.9, "rock", 0.95), item("edm2", 0.8, "edm", 0.5), item("latin", 0.7, "latin", 0.6)]
     # edm2 steps gently but would put two edm tracks side by side: latin goes in
-    assert best_replacement(ranked, set(), BEFORE, after).track.id == "latin"
+    assert best_replacement(ranked, set(), BEFORE, [after]).track.id == "latin"
     # with no other smooth fit, the best genre fit stays
-    assert best_replacement(ranked, {"latin"}, BEFORE, after).track.id == "rock"
+    assert best_replacement(ranked, {"latin"}, BEFORE, [after]).track.id == "rock"
+
+
+def test_a_smoother_track_that_would_clash_with_the_track_two_after_is_not_taken():
+    """Review of PR #44: the slot is one of the two tracks before the second track after it."""
+    before = [item("x", 0.5, "edm", 0.4), item("y", 0.5, "rock", 0.4)]
+    after = [item("z", 0.5, "jazz", 0.4), item("w", 0.5, "pop", 0.4)]
+    ranked = [item("latin", 0.9, "latin", 0.95), item("pop2", 0.8, "pop", 0.4), item("k", 0.7, "k-pop", 0.5)]
+    # pop2 steps gently but would sit next-but-one to the pop track: k-pop goes in
+    assert best_replacement(ranked, set(), before, after).track.id == "k"
+    assert best_replacement(ranked, {"k"}, before, after).track.id == "latin"  # no other smooth fit
+    assert best_replacement(ranked, {"k"}, before, after[:1]).track.id == "pop2"  # only one track after
 
 
 def test_no_neighbours_means_the_best_genre_fit():
@@ -102,10 +113,12 @@ def test_through_the_api_the_replacement_fits_the_energy_and_nothing_else_change
     for slot in range(2, len(ids)):
         fits, before, exclude = _setup(p, slot)
         nxt = p.queue[slot + 1] if slot + 1 < len(ids) else None
+        nxt2 = {g.lower() for q in p.queue[slot + 2:slot + 3] for g in q.track.genres}
         for e in (i / 100 for i in range(101)):
             if fits and abs(fits[0].track.energy - e) > MAX_ENERGY_JUMP:
                 smooth = [o for o in fits[1:] if abs(o.track.energy - e) <= MAX_ENERGY_JUMP and not (
-                    nxt and {g.lower() for g in nxt.track.genres} & {g.lower() for q in (before[-1], o) for g in q.track.genres})]
+                    nxt and {g.lower() for g in nxt.track.genres} & {g.lower() for q in (before[-1], o) for g in q.track.genres})
+                    and not {g.lower() for g in o.track.genres} & nxt2]
                 if smooth:
                     found = (slot, e, fits, before, exclude, smooth[0])
                     break
@@ -148,7 +161,7 @@ def test_energy_only_chooses_among_the_same_genre_fits():
         ranked = sorted((item(f"t{i}", rng.random(), rng.choice(genres), round(rng.random(), 2)) for i in range(12)),
                         key=lambda q: q.score, reverse=True)
         before = [item(f"b{i}", 0.5, rng.choice(genres), round(rng.random(), 2)) for i in range(rng.randint(0, 2))]
-        after = item("a", 0.5, rng.choice(genres), round(rng.random(), 2)) if rng.random() < 0.7 else None
+        after = [item(f"a{i}", 0.5, rng.choice(genres), round(rng.random(), 2)) for i in range(rng.choice([0, 1, 2, 2]))]
         exclude = {q.track.id for q in ranked if rng.random() < 0.3}
         old, new = _old_rule(ranked, exclude, before), best_replacement(ranked, exclude, before, after)
         if old is None:
@@ -162,7 +175,9 @@ def test_energy_only_chooses_among_the_same_genre_fits():
         assert new in fits[:ENERGY_LOOKAHEAD + 1] and new.track.id not in exclude
         if new is not old:
             changed += 1
-            near = [q.track.energy for q in before[-1:] + ([after] if after else [])]
+            near = [q.track.energy for q in before[-1:] + after[:1]]
+            if len(after) > 1:  # the swap never puts a genre clash on the track two after the slot
+                assert not {g.lower() for g in new.track.genres} & {g.lower() for g in after[1].track.genres}
             assert all(abs(new.track.energy - e) <= MAX_ENERGY_JUMP for e in near)
             assert any(abs(old.track.energy - e) > MAX_ENERGY_JUMP for e in near)
     assert changed > 50, changed  # the energy step really happens in random rooms

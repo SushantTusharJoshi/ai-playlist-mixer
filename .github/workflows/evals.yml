@@ -62,8 +62,10 @@ jobs:
     if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # One queue per pull request, and one for main and manual runs, so a pull request push never cancels
+    # a waiting main run (GitHub drops the older pending run in a group).
     concurrency:
-      group: party-summary-groq
+      group: party-summary-groq-${{ github.event.pull_request.number || 'main' }}
       cancel-in-progress: false
     env:
       GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
