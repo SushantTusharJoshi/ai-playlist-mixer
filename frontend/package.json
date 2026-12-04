@@ -2,9 +2,10 @@
   "name": "ai-playlist-mixer",
   "version": "1.0.0",
   "private": true,
-  "scripts": { "dev": "next dev", "build": "next build", "start": "next start", "test": "node --test lib/*.test.ts" },
+  "scripts": { "dev": "next dev", "build": "next build", "start": "next start", "test": "node --test lib/*.test.ts", "e2e": "playwright test" },
   "dependencies": {
     "@types/node": "latest", "@types/react": "latest", "@types/react-dom": "latest",
     "next": "latest", "qrcode-generator": "2.0.4", "react": "latest", "react-dom": "latest", "typescript": "latest"
-  }
+  },
+  "devDependencies": { "@playwright/test": "1.65.2" }
 }

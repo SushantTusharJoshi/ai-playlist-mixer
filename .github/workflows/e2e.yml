@@ -1,0 +1,49 @@
+name: E2E
+
+# Browser smoke tests (frontend/e2e) against a local build: the backend runs on the runner with every
+# provider key empty, the site is built with NEXT_PUBLIC_API_BASE pointing at it, and Chromium runs the
+# suite. Nothing here reaches the deployed site or API, and no secrets are used.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r backend/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      # playwright.config.ts starts the backend (127.0.0.1:8100) and builds and starts the site (127.0.0.1:3100).
+      - run: npm run e2e
+        working-directory: frontend
+        env:
+          E2E_PYTHON: python
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: |
+            frontend/e2e/report
+            frontend/e2e/test-results
+          retention-days: 7
