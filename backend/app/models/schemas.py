@@ -121,6 +121,10 @@ class PartySession(BaseModel):
     # Joins that arrived with UTM tags, counted per "source|medium|campaign" ("" for a missing tag).
     # Counts only: nothing links a tag to a guest. Host-only (GET /party/{code}/utm).
     utm_counts: dict[str, int] = Field(default_factory=dict)
+    # End-of-night rating per guest (user id -> 1 to 5), at most one each, changeable. Host sees counts only
+    # (GET /party/{code}/ratings); a guest sees only their own. rating_changes counts each guest's changes.
+    ratings: dict[str, int] = Field(default_factory=dict)
+    rating_changes: dict[str, int] = Field(default_factory=dict)
     # Last time anyone polled or changed this party; drives idle expiry.
     last_active_at: float = Field(default_factory=time.time)
 
@@ -171,6 +175,9 @@ class VoteRequest(BaseModel):
     track_id: str
     value: Literal[-1, 1]
     voted_by: str = ""
+
+class RateRequest(BaseModel):
+    value: int = Field(strict=True, ge=1, le=5)  # strict: true, 4.5, 5.0 and "5" are refused
 
 class SearchRequest(BaseModel):
     query: str = Field(max_length=100)

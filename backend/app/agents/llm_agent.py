@@ -103,7 +103,9 @@ def _undash(text: str) -> str:
 
 # "R&B" with a dash or Unicode hyphen for the ampersand (the model wrote "R\u2011B", which _undash made
 # "R-B"), or in lower case: always the real spelling. Not inside a longer word ("Mr-B", "R&Bs" stay).
-_RNB = re.compile(r"(?i)(?<![\w&])r\s*(?:&|[-\u2010-\u2015])\s*b(?![\w&])")
+# A hyphen counts only with no spaces ("R-B"), so a spaced "r - b" (a range, a list) stays as written;
+# the ampersand and the longer dashes may have spaces around them ("R & B", "R \u2014 B").
+_RNB = re.compile(r"(?i)(?<![\w&])r(?:\s*[&\u2012-\u2015]\s*|[-\u2010\u2011])b(?![\w&])")
 
 
 def sanitize_summary(text: str) -> str:
