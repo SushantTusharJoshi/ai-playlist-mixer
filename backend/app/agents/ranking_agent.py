@@ -1,5 +1,6 @@
 from collections import defaultdict
 
+from app.agents.fairness_agent import ENERGY_LOOKAHEAD, MAX_ENERGY_JUMP, _next_turn_fits
 from app.agents.voting_agent import skip_penalty
 from app.agents.voting_agent import vote_boost as clamped_vote_boost
 from app.ml.features import user_track_affinity
@@ -72,14 +73,37 @@ class RankingAgent:
         return sorted(queue, key=lambda x: x.score, reverse=True)
 
 
-def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[QueueItem]) -> QueueItem | None:
+def best_replacement(ranked: list[QueueItem], exclude: set[str], before: list[QueueItem],
+                     after: QueueItem | None = None) -> QueueItem | None:
     """The best-scored track not in `exclude`, preferring one that shares no genre with `before`
-    (the tracks just ahead of the empty slot), the same rule as the genre rerank. None if nothing is eligible."""
+    (the tracks just ahead of the empty slot), the same rule as the genre rerank. None if nothing is eligible.
+
+    Energy, with the rerank's own rule: if that track steps more than MAX_ENERGY_JUMP from a neighbour (the
+    track just before the slot, or `after`, the track just after it), the best of the next ENERGY_LOOKAHEAD
+    tracks that also share no genre with `before` and step MAX_ENERGY_JUMP or less from both neighbours goes
+    in instead, as long as `after` still shares no genre with the two tracks before it (_next_turn_fits).
+    The genre rule wins: with no track that fits it there is no energy step, and the best eligible track goes in.
+    """
     eligible = [q for q in ranked if q.track.id not in exclude]
     if not eligible:
         return None
     recent = {g.lower() for q in before for g in q.track.genres}
-    return next((q for q in eligible if not {g.lower() for g in q.track.genres} & recent), eligible[0])
+    # STEP: the best track that fits the genre rule, and the next few that also fit
+    fits = [q for q in eligible if not {g.lower() for g in q.track.genres} & recent][:ENERGY_LOOKAHEAD + 1]
+    # DECISION: nothing fits the genre rule, so take the best eligible track anyway (no energy step then)
+    if not fits:
+        return eligible[0]
+    neighbours = [q.track.energy for q in before[-1:] + ([after] if after else [])]
+
+    def smooth(q: QueueItem) -> bool:
+        return all(abs(q.track.energy - e) <= MAX_ENERGY_JUMP for e in neighbours)
+
+    # DECISION: a big energy step gives way to the best smoother genre fit, if the track after the slot still
+    # fits the genre rule with it
+    if smooth(fits[0]):
+        return fits[0]
+    nxt = [after] if after else []
+    return next((o for o in fits[1:] if smooth(o) and _next_turn_fits(before + [o], nxt, o, 2)), fits[0])
 
 
 PLAYLIST_MIN, PLAYLIST_MAX = 20, 30
