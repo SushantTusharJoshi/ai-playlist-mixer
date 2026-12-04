@@ -81,4 +81,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      # lib/lint.test.ts runs the installed eslint to prove a lint error fails.
+      - run: npm ci
       - run: npm test
