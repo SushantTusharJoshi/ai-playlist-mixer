@@ -33,6 +33,7 @@ from app.models.schemas import (
     PlaybackRequest,
     PlayRequest,
     QueueItem,
+    RateRequest,
     SearchRequest,
     SkipRecord,
     SkipRequest,
@@ -99,7 +100,8 @@ def _code(n=6):
 # only grants guest actions. Host-only actions need the host key that
 # /party/create returns to the creating device. Guest votes and additions
 # need the user key that /join returns.
-SECRET_FIELDS = {"spotify_token", "spotify_refresh", "host_key", "member_keys", "vote_choices", "utm_counts"}
+SECRET_FIELDS = {"spotify_token", "spotify_refresh", "host_key", "member_keys", "vote_choices", "utm_counts",
+                 "ratings", "rating_changes"}
 
 def _party(code: str) -> PartySession:
     p = PARTIES.get(code)
@@ -298,6 +300,56 @@ def utm_counts(code: str, x_host_key: str | None = Header(None)):
                 by[field][value] = by[field].get(value, 0) + n
     return {"joins": joins, "tagged_joins": sum(counts.values()), "by_source": by["source"],
             "by_medium": by["medium"], "by_campaign": by["campaign"], "combos": combos}
+
+# ── End-of-night rating ───────────────────────────
+# One tap per guest, 1 to 5, changeable. "Satisfied" is a 4 or a 5 (the usual top-two-box reading of a
+# 5-point satisfaction scale). Like a vote it is one stored choice per guest, never a click count: the same
+# rating again is refused and writes nothing, and a guest can change it at most RATING_CHANGES_MAX times,
+# so one key can cause at most 1 + RATING_CHANGES_MAX saves. A guest who left has no key, so cannot rate;
+# a rating given before leaving still counts, like their votes.
+RATING_CHANGES_MAX = 10
+SATISFIED_FROM = 4
+
+def _guest(p: PartySession, user_key: str | None) -> str:
+    """The joined guest's id for this key; 401 otherwise (the host is not a guest)."""
+    uid = p.member_keys.get(user_key or "")
+    if not uid or not any(m.id == uid for m in p.members):
+        raise HTTPException(401, "Join the party first")
+    return uid
+
+@app.post("/party/{code}/rate")
+@mutates(_store, PARTIES)
+def rate(code: str, req: RateRequest, x_user_key: str | None = Header(None)):
+    p = _party(code)
+    uid = _guest(p, x_user_key)
+    previous = p.ratings.get(uid)
+    if previous == req.value:
+        raise HTTPException(400, "You already gave that rating")
+    if previous is not None:
+        if p.rating_changes.get(uid, 0) >= RATING_CHANGES_MAX:
+            raise HTTPException(429, "You have changed your rating too many times")
+        p.rating_changes[uid] = p.rating_changes.get(uid, 0) + 1
+    p.ratings[uid] = req.value
+    return {"rating": req.value}
+
+@app.get("/party/{code}/my-rating")
+def my_rating(code: str, x_user_key: str | None = Header(None)):
+    """The caller's own rating (null before they rate); never anyone else's."""
+    with STATE_LOCK:
+        p = _party(code)
+        return {"rating": p.ratings.get(_guest(p, x_user_key))}
+
+@app.get("/party/{code}/ratings")
+def rating_counts(code: str, x_host_key: str | None = Header(None)):
+    """Host only: how many guests rated and the share satisfied. Counts, never who gave which rating."""
+    with STATE_LOCK:
+        p = _party(code)
+        _require_host(p, x_host_key)
+        values = list(p.ratings.values())
+        guests = len(p.members)
+    satisfied = sum(1 for v in values if v >= SATISFIED_FROM)
+    return {"rated": len(values), "satisfied": satisfied,
+            "share_satisfied": round(satisfied / len(values), 4) if values else None, "guests": guests}
 
 # ── Generate Queue ────────────────────────────────
 ADDED_REASONS = ("added by ", "queued by ")  # reasons add-track and queue-next write

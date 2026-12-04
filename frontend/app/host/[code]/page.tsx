@@ -10,6 +10,7 @@ import type { PlayerHandle } from '@/app/components/Player';
 import { playableAs } from '@/lib/player-state';
 import type { NowPlaying } from '@/lib/player-state';
 import { POLL_INTERVAL_MS, leftGuests, type LeftGuest } from '@/lib/room';
+import { RATINGS_INTERVAL_MS, ratingSummary } from '@/lib/rating';
 
 // The page URL and the host key never change while the page is open, so there is nothing to subscribe to.
 const noSubscribe = () => () => {};
@@ -27,6 +28,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   const origin = useSyncExternalStore(noSubscribe, () => window.location.origin, () => '');
   const [showQr, setShowQr] = useState(true);
   const [vetoMsg, setVetoMsg] = useState('');
+  const [ratings, setRatings] = useState<unknown>(null);  // end-of-night rating totals, host only
   const [hasSpotify, setHasSpotify] = useState(false);
   const [canResolve, setCanResolve] = useState(false);
   const [sq, setSq] = useState('');
@@ -64,6 +66,12 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
   // Who left is read from the party view only when the member list changes, not on every poll.
   const memberIds = members.map((m: any) => m.id).join(',');
   useEffect(() => { api(`/party/${code}`).then(d => setLeft(leftGuests(d.left_log, d.members))).catch(() => {}); }, [code, memberIds]);
+  // Rating totals need the host key, so only the host's device asks, every RATINGS_INTERVAL_MS.
+  useEffect(() => {
+    if (!isHost) return;
+    const load = () => { api(`/party/${code}/ratings`, { headers: hostHeaders(code) }).then(d => setRatings(d)).catch(() => {}); };
+    load(); const i = setInterval(load, RATINGS_INTERVAL_MS); return () => clearInterval(i);
+  }, [code, isHost]);
   useEffect(() => { const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); }; document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h); }, []);
 
   function onSearch(val: string) { setSq(val); if (searchTimer.current) clearTimeout(searchTimer.current); if (!val.trim()) { setResults([]); setShowDrop(false); return; } searchTimer.current = setTimeout(async () => { try { const d = await api('/search', { method: 'POST', body: JSON.stringify({ query: val.trim(), limit: 10 }) }); setResults(d.results || []); setSrc(d.source || ''); setShowDrop(true); } catch {} }, 300); }
@@ -103,6 +111,7 @@ export default function HostPage({ params }: { params: Promise<{ code: string }>
       <div className="card"><div className="card-title">Listeners ({members.length})</div>
         {members.length === 0 ? <p style={{ color: 'var(--tx2)', fontSize: 13 }}>Share code <strong>{code}</strong></p> :
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>{members.map((m: any) => (<span key={m.id} className="user-chip active">{m.display_name}{m.genre && <span className="tag" style={{ marginLeft: 4 }}>{m.genre}</span>}</span>))}</div>}
+        {isHost && ratings !== null && <p style={{ color: 'var(--tx2)', fontSize: 12, marginTop: 10 }} title="Satisfied means a 4 or a 5 out of 5">End-of-night ratings: {ratingSummary(ratings)}</p>}
         {left.length > 0 && <p style={{ color: 'var(--tx2)', fontSize: 12, marginTop: 10 }}>Left the party: {left.map(g => g.name).join(', ')}</p>}
       </div>
 
