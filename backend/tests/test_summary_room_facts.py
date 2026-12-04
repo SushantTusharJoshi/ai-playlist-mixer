@@ -102,6 +102,19 @@ def test_other_words_with_r_and_b_are_left_alone():
         assert out == text.replace("\u2011", "-").replace("\u2010", "-"), out
 
 
+@pytest.mark.parametrize("raw", ["r - b", "R - B", "r -b", "R- B", "r \u2010 b", "R \u2011B"])
+def test_a_spaced_hyphen_between_r_and_b_is_not_r_and_b(raw):
+    """Review of PR #42: a spaced hyphen is a range or a list ("rows r - b"), not the genre."""
+    out = sanitize_summary(f"Rows {raw} sing the chorus.")
+    assert "R&B" not in out
+    assert out == f"Rows {raw} sing the chorus.".replace("\u2011", "-").replace("\u2010", "-")
+
+
+@pytest.mark.parametrize("raw", ["R & B", "r &b", "R\u2012B", "R \u2013 B"])
+def test_spaced_ampersand_and_long_dashes_still_read_as_r_and_b(raw):
+    assert sanitize_summary(f"The {raw} fans dance.") == "The R&B fans dance."
+
+
 def test_agent_reply_with_a_hyphen_for_the_ampersand_shows_r_and_b_with_no_dashes():
     users = _users(("Aisha", "r&b"), ("Leo", "jazz"))
     agent = LLMAgent([StubProvider(reply="The R\u2011B crowd\u2014and the jazz fans\u2014share a smooth night.")])

@@ -36,3 +36,11 @@ export function joinErrorMessage(err: unknown): string {
   if (detail === 'Party not found') return 'This party has ended or the code is wrong. Check the link with the host.';
   return detail || 'Could not join. Check your connection and try again.';
 }
+
+// What a guest sees when an end-of-night rating is refused: the server's own sentence ("You already gave
+// that rating", the 429 for too many changes), plainer words for a seat the server no longer knows.
+export function rateErrorMessage(err: unknown): string {
+  const detail = errorMessage(err, '');
+  if (detail === 'Join the party first') return 'Your seat was not found. Reload the page to join again.';
+  return detail || 'Could not save your rating. Check your connection and try again.';
+}

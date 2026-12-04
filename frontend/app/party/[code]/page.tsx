@@ -3,12 +3,13 @@ import { use, useEffect, useState, useCallback, useRef } from 'react';
 import { api } from '../../../lib/api';
 import { loadUtm, rememberUtm } from '../../../lib/utm';
 import { GAVE_UP_MESSAGE, RETRYING_MESSAGE, hasStoredSeat, leaveParty, loadUserKey, restoreGuest, restoreWithRetry, saveUserKey, type Guest } from '../../../lib/guest-session';
-import { joinErrorMessage, voteErrorMessage } from '../../../lib/errors';
+import { joinErrorMessage, rateErrorMessage, voteErrorMessage } from '../../../lib/errors';
 import Player from '@/app/components/Player';
 import { PlayIcon } from '@/app/components/Icons';
 import type { NowPlaying } from '@/lib/player-state';
 import { MAX_GUESTS, POLL_INTERVAL_MS } from '@/lib/room';
 import { energyLabel, energyText, energyTransitions } from '@/lib/energy';
+import { RATING_VALUES, RATING_WORDS } from '@/lib/rating';
 
 export default function PartyPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = use(params);
@@ -37,6 +38,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // Leave asks on the page itself (no native dialog): 'idle', then 'confirm', then 'leaving'.
   const [leaveStep, setLeaveStep] = useState<'idle' | 'confirm' | 'leaving'>('idle');
   const [leaveMsg, setLeaveMsg] = useState('');
+  // End-of-night rating: this guest's own 1 to 5 (null until they tap one), read back for a returning guest.
+  const [myRating, setMyRating] = useState<number | null>(null);
+  const [rateMsg, setRateMsg] = useState('');
   const [sq, setSq] = useState('');
   const [results, setResults] = useState<any[]>([]);
   const [showDrop, setShowDrop] = useState(false);
@@ -48,10 +52,9 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // What it does: every 1.5 seconds pulls the room and changes only what changed, so playback does not restart.
   // Catch it: "Why polling instead of WebSockets, and how do you stop a poll from restarting the video?"
   // Card: docs/cards/polling-sync.md
-  const poll = useCallback(async () => {
-    try {
-      // STEP: one GET returns members, queue, summary and now playing
-      const d = await api(`/party/${code}/poll`);
+  const poll = useCallback(() => {
+    // STEP: one GET returns members, queue, summary and now playing
+    api(`/party/${code}/poll`).then(d => {
       setMembers(d.members || []);
       // DECISION: an empty queue in a reply never wipes the one on screen
       if (d.queue?.length) setQueue(d.queue);
@@ -59,7 +62,7 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       // DECISION: now playing goes to <Player>, which keeps it unless seq or updated_at moved on
       setIncomingNp(d.now_playing || null);
       setUpNextId(d.up_next_track_id ?? null);
-    } catch {}
+    }).catch(() => {});
   }, [code]);
 
   // LOOP: poll now, then every POLL_INTERVAL_MS (1.5 s) until the page closes
@@ -69,6 +72,8 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
   // up to RESTORE_MAX_TRIES times; then the join form shows with GAVE_UP_MESSAGE and the key stays stored.
   useEffect(() => {
     let stopped = false;
+    // The stored key is read after hydration (the server render has no localStorage), so this effect sets the state.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (!hasStoredSeat(code)) { setRestoring('done'); return; }
     setRestoring('checking');
     restoreWithRetry(code, api, {
@@ -87,6 +92,11 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     const h = (e: MouseEvent) => { if (dropRef.current && !dropRef.current.contains(e.target as Node)) setShowDrop(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, []);
+
+  useEffect(() => {
+    if (!userKey) return;
+    api(`/party/${code}/my-rating`, { headers: { 'X-User-Key': userKey } }).then(d => setMyRating(d.rating ?? null)).catch(() => {});
+  }, [code, userKey]);
 
   function adopt(g: Guest) { setUserId(g.userId); setUserKey(g.userKey); setUserName(g.name); setVoted(g.votes); }
 
@@ -124,11 +134,20 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
     } catch (e) { setVoteMsg(voteErrorMessage(e)); }
   }
 
+  // One tap; tapping another number changes it. The server keeps one rating per guest.
+  async function rate(v: number) {
+    if (myRating === v) return;
+    try {
+      await api(`/party/${code}/rate`, { method: 'POST', headers: { 'X-User-Key': userKey }, body: JSON.stringify({ value: v }) });
+      setMyRating(v); setRateMsg('');
+    } catch (e) { setRateMsg(rateErrorMessage(e)); }
+  }
+
   async function leave() {
     setLeaveStep('leaving'); setLeaveMsg('');
     const r = await leaveParty(code, userKey, api);
     if (r === 'left') {
-      setUserId(''); setUserKey(''); setVoted({}); setAdded(new Set());
+      setUserId(''); setUserKey(''); setVoted({}); setAdded(new Set()); setMyRating(null); setRateMsg('');
       setJoinMsg('You left the party. Your votes and added songs stay.');
     } else setLeaveMsg('Could not reach the party. Check your connection and try again.');
     setLeaveStep('idle');
@@ -332,6 +351,20 @@ export default function PartyPage({ params }: { params: Promise<{ code: string }
       ) : (
         <div className="card" style={{ textAlign: 'center', padding: 36, color: 'var(--tx2)' }}>Waiting for the host to generate the queue...</div>
       )}
+
+      <div className="card">
+        <div className="card-title" id="rate-q">End of the night: how was the music?</div>
+        <div role="group" aria-labelledby="rate-q" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {RATING_VALUES.map(v => (
+            <button key={v} className={`btn ${myRating === v ? 'btn-primary' : 'btn-secondary'}`} aria-pressed={myRating === v}
+              aria-label={`${v} of 5, ${RATING_WORDS[v]}`} onClick={() => rate(v)}>{v}</button>
+          ))}
+        </div>
+        <p style={{ fontSize: 12, color: 'var(--tx2)', marginTop: 8 }}>
+          1 is {RATING_WORDS[1]}, 5 is {RATING_WORDS[5]}. {myRating ? 'Thanks! Tap another number to change it.' : 'The host sees only totals, with no names.'}
+        </p>
+        {rateMsg && <p role="alert" style={{ marginTop: 8, fontSize: 13, color: 'var(--tx)' }}>{rateMsg}</p>}
+      </div>
 
       <Player code={code} canControl={false} incoming={incomingNp} hasSpotify={false} hasQueue={queue.length > 0}
         upNextName={nextTrack?.name ?? null} onNowPlaying={onNowPlaying} />

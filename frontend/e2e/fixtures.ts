@@ -48,15 +48,15 @@ type Fixtures = {
 };
 
 export const test = base.extend<Fixtures>({
-  context: async ({ context }, use) => {
+  context: async ({ context }, provide) => {
     const blocked: string[] = [];
     await keepLocal(context, blocked);
-    await use(context);
+    await provide(context);
     expect(blocked, 'requests to hosts other than localhost').toEqual([]);
   },
-  newContext: async ({ browser }, use) => {
+  newContext: async ({ browser }, provide) => {
     const made: { context: BrowserContext; blocked: string[] }[] = [];
-    await use(async () => {
+    await provide(async () => {
       const context = await browser.newContext({ baseURL: BASE_URL });
       const blocked: string[] = [];
       await keepLocal(context, blocked);
@@ -68,9 +68,9 @@ export const test = base.extend<Fixtures>({
       expect(m.blocked, 'requests to hosts other than localhost').toEqual([]);
     }
   },
-  api: async ({ playwright }, use) => {
+  api: async ({ playwright }, provide) => {
     const ctx = await playwright.request.newContext({ baseURL: API_BASE });
-    await use(ctx);
+    await provide(ctx);
     await ctx.dispose();
   },
 });
