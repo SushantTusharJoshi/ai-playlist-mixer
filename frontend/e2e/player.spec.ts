@@ -1,6 +1,7 @@
 // The player widget in a real browser: the host's Next and Previous move the room one track each,
 // and a guest on another browser follows. YouTube is faked at the network layer (see fixtures.ts).
 import { test, expect, createParty, joinInBrowser, nowPlaying } from './fixtures';
+import { POLL_INTERVAL_MS } from '../lib/room';
 
 const TRACKS = [1, 2, 3].map(n => ({
   id: `e2e-track-${n}`, name: `Smoke Song ${n}`, artist: 'Test Band', genres: ['pop'],
@@ -43,8 +44,8 @@ test('Next and Previous move the room once, and a guest follows', async ({ page,
   await expect.poll(() => nowPlaying(api, code)).toMatchObject({ seq: 3, track_id: 'e2e-track-1' });
   await expect(guestPlayer.locator('.player-title')).toHaveText('Smoke Song 1');
 
-  // Several polls later nothing has moved on its own, and the host loaded each track's video once.
-  await page.waitForTimeout(3_500);
+  // Two poll intervals and more later nothing has moved on its own, and the host loaded each track's video once.
+  await page.waitForTimeout(POLL_INTERVAL_MS * 2 + 500);
   expect(await nowPlaying(api, code)).toMatchObject({ seq: 3, track_id: 'e2e-track-1' });
   expect(await loads()).toEqual(['e2eVideo001', 'e2eVideo002', 'e2eVideo001']);
   await expect(guestPlayer.locator('.player-title')).toHaveText('Smoke Song 1');

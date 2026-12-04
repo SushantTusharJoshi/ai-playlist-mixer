@@ -1,5 +1,6 @@
 // Guest seat in a real browser: reload keeps the seat, the seat retry button after a failed check, and Leave.
 import { test, expect, createParty, joinGuests, joinInBrowser, members, storedSeatKey } from './fixtures';
+import { BASE_URL } from './env';
 
 test('a guest who reloads keeps their seat', async ({ page, api }) => {
   const { code } = await createParty(api);
@@ -35,13 +36,20 @@ test('in a full party a new join is refused, and a seated guest gets back in wit
   expect(refused.status()).toBe(400);
   expect(await refused.text()).toContain('Party is full');
 
-  // Riley's seat check cannot reach the server (a 502, as during a deploy) when the page reloads.
-  await page.route(`**/party/${code}/me`, route => route.fulfill({ status: 502, body: 'Bad Gateway' }));
+  // Riley's seat check gets a 502 (as during a deploy) when the page reloads. The CORS header lets the page
+  // read the 502 itself, so this goes through the 5xx path and not a network error.
+  await page.route(`**/party/${code}/me`, route => route.fulfill({
+    status: 502, body: 'Bad Gateway', headers: { 'Access-Control-Allow-Origin': BASE_URL },
+  }));
   await page.reload();
   await expect(page.getByText('Could not reach the party. Retrying...')).toBeVisible();
   await expect(page.getByText('Still could not reach the party. Your seat is saved, so try again in a moment.')).toBeVisible({ timeout: 20_000 });
   const retry = page.getByRole('button', { name: 'Try my seat again' });
   await expect(retry).toBeVisible();
+  // The stored seat still counts: Riley is not told the party is full, and the key is kept.
+  await expect(page.getByRole('button', { name: 'Join the Party' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Party is full' })).toHaveCount(0);
+  expect(await storedSeatKey(page, code)).toBeTruthy();
 
   // The server answers again: the retry button brings back the same seat, without joining a second time.
   await page.unroute(`**/party/${code}/me`);

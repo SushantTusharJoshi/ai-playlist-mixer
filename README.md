@@ -184,7 +184,7 @@ Playwright runs five smoke tests in Chromium against a local build (`frontend/e2
 - a guest reloads the page and keeps their seat;
 - in a full party a tenth person is refused, and a seated guest whose seat check failed gets back in with Try my seat again;
 - Leave asks first, then says "You left the party", and the seat is free for someone else;
-- the host page shows the join QR, its link text is the join URL, and the picture encodes that link;
+- the host page shows the join QR, its link text is the join URL, and the picture matches a QR rebuilt from that URL with the same library;
 - the player's Next and Previous move the room one track each, and a guest on a second browser follows.
 
 ```bash
