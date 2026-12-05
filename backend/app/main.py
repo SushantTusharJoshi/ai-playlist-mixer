@@ -395,7 +395,7 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         if settings.energy_arc:  # play order from where the night is: playing track, arc, played tracks
             p.queue = arc_order(p.queue, p.now_playing.track_id or "", p.history)
         else:
-            p.queue = fairness_agent.rerank(p.queue)
+            p.queue = fairness_agent.rerank(p.queue, gentle_forced=settings.gentle_forced_step)
 
         cr = cluster_guests(p.members)
         p.cluster_info = ClusterInfo(clusters={str(k):v for k,v in cr["clusters"].items()},
@@ -471,7 +471,7 @@ def vote(code: str, req: VoteRequest, x_host_key: str | None = Header(None), x_u
     old_votes, item.votes = item.votes, p.votes.get(req.track_id, 0)
     item.score = round(item.score - vote_boost(old_votes) + vote_boost(item.votes), 4)
     p.queue = reorder_after_vote(p.queue, arc=settings.energy_arc, playing=p.now_playing.track_id or "",
-                                 history=p.history)
+                                 history=p.history, gentle_forced=settings.gentle_forced_step)
     return {"queue":[_qi(q) for q in p.queue]}
 
 # ── Add Track ─────────────────────────────────────
