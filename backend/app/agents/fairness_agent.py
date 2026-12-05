@@ -24,10 +24,13 @@ class FairnessAgent:
     # Card: docs/cards/rerank.md
     def rerank(self, queue: list[QueueItem], max_same_genre_window: int = 2,
                max_energy_jump: float | None = MAX_ENERGY_JUMP, arc: bool = False,
-               played: int = 0, before: list[QueueItem] | None = None) -> list[QueueItem]:
+               played: int = 0, before: list[QueueItem] | None = None,
+               gentle_forced: bool = False) -> list[QueueItem]:
         """`arc` turns on the energy arc (see _arc_pick and arc_order); `played` is how many slots of the night
         are already behind this queue, so a queue built mid-party continues the arc instead of restarting it;
-        `before` are tracks already placed ahead of it (the playing track), for the genre rule and the first step."""
+        `before` are tracks already placed ahead of it (the playing track), for the genre rule and the first step;
+        `gentle_forced` (GENTLE_FORCED_STEP) takes the gentlest genre fit when every fit is a big step (the arc
+        has its own version of this in _arc_pick)."""
         final: list[QueueItem] = list(before or [])
         start = len(final)
         remaining = queue[:]
@@ -71,6 +74,14 @@ class FairnessAgent:
                 if abs(selected.track.energy - last) > max_energy_jump:
                     smoother = next((o for o in options[1:] if abs(o.track.energy - last) <= max_energy_jump
                                      and _next_turn_fits(final + [o], remaining, o, max_same_genre_window)), None)
+                    # DECISION: GENTLE_FORCED_STEP on and every fit steps big, so the gentlest fit that still
+                    # leaves the next turn a genre fit goes instead, under the same once-per-track rule
+                    if smoother is None and gentle_forced:
+                        smoother = min((o for o in options[1:]
+                                        if _next_turn_fits(final + [o], remaining, o, max_same_genre_window)),
+                                       key=lambda o: abs(o.track.energy - last), default=None)
+                        if smoother is not None and abs(smoother.track.energy - last) >= abs(selected.track.energy - last):
+                            smoother = None
                     if smoother is not None:
                         passed.add(selected.track.id)
                         selected = smoother
@@ -110,6 +121,8 @@ def _arc_pick(options: list[QueueItem], final: list[QueueItem], remaining: list[
               target: float, max_jump: float | None) -> QueueItem:
     """Energy arc: pick one of the options (the best few genre fits, or the best few tracks left when none fits).
 
+    - Votes beat the arc: options scored below the best-scored option with net positive votes drop out, so an
+      upvoted track is never placed after a lower-scored track (it can still follow better-scored ones).
     - Crowded genre: when the tracks left of one genre need every third slot that is left (the genre rule's
       spacing), only options of a crowded genre (or with no genre) stay, so the arc never piles them into a
       run at the end.
@@ -117,6 +130,10 @@ def _arc_pick(options: list[QueueItem], final: list[QueueItem], remaining: list[
     - Of those, the closest to the arc's target among gentle steps (0.3 or less from the last pick), or, when
       the genre rule leaves only big steps, the gentlest step. Ties keep score order.
     """
+    # STEP: votes beat the arc: nothing scored below an upvoted option can go ahead of it (options are in score order)
+    voted = next((i for i, o in enumerate(options) if o.votes > 0), None)
+    if voted is not None:
+        options = options[:voted + 1]
     # STEP: a crowded genre goes first, so the arc does not push its tracks to the end of the night
     count = Counter(g.lower() for q in remaining for g in {x.lower() for x in q.track.genres})
     crowded = {g for g, c in count.items() if c * (window + 1) >= len(remaining)}
@@ -153,12 +170,12 @@ def arc_order(queue: list[QueueItem], playing: str = "", history: list[str] | No
 
 
 def reorder_after_vote(queue: list[QueueItem], arc: bool = False, playing: str = "",
-                       history: list[str] | None = None) -> list[QueueItem]:
+                       history: list[str] | None = None, gentle_forced: bool = False) -> list[QueueItem]:
     """After a vote: sort by the new scores, then apply the same genre rerank as Generate Queue
-    (with the energy arc on, the same arc_order).
+    (with the energy arc on, the same arc_order; `gentle_forced` as in rerank).
 
     Sorting alone (the old vote path) threw away the rerank, so one vote brought back
     long same-genre runs; see benchmarks/results/fairness.md, row after_vote_sort_only.
     """
     by_score = sorted(queue, key=lambda x: x.score, reverse=True)
-    return arc_order(by_score, playing, history) if arc else FairnessAgent().rerank(by_score)
+    return arc_order(by_score, playing, history) if arc else FairnessAgent().rerank(by_score, gentle_forced=gentle_forced)

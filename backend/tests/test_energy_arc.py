@@ -1,6 +1,7 @@
 """Energy arc over the night (ENERGY_ARC, off by default): the rerank prefers a gentle rise to a peak and a
-wind-down at the end, and when the genre rule leaves only big energy steps it takes the gentlest one. The chosen
-tracks (the fair turns) never change; only their order does. With the setting off, today's order is unchanged."""
+wind-down at the end, and when the genre rule leaves only big energy steps it takes the gentlest one; votes beat
+the arc. GENTLE_FORCED_STEP (off by default) adds only the gentlest-step rule, without the arc. The chosen tracks
+(the fair turns) never change; only their order does. With both settings off, today's order is unchanged."""
 from __future__ import annotations
 
 import hashlib
@@ -48,6 +49,7 @@ def _benchmark_playlists(seeds=range(10)):
 
 def test_the_arc_is_off_by_default_and_todays_order_is_unchanged():
     assert main.settings.energy_arc is False
+    assert main.settings.gentle_forced_step is False
     digest = hashlib.sha256()
     for chosen in _benchmark_playlists():
         for queue in (FairnessAgent().rerank(chosen), reorder_after_vote(chosen)):
@@ -220,3 +222,76 @@ def test_generate_keeps_todays_order_when_the_setting_is_off(client: TestClient)
     queue = PARTIES[code].queue
     by_score = sorted(queue, key=lambda q: q.score, reverse=True)
     assert _ids(queue) == _ids(FairnessAgent().rerank(by_score))
+
+
+# Follow-ups: the gentler forced step as its own setting (GENTLE_FORCED_STEP), and votes beat the arc.
+
+def test_the_gentler_forced_step_works_without_the_arc():
+    # After a (energy 0.1) every genre fit is a big step: b 0.8 away, c 0.4 away.
+    queue = [_item("a", 1.0, 0.1, ["pop"]), _item("b", 0.9, 0.9, ["jazz"]), _item("c", 0.8, 0.5, ["rock"])]
+    assert _ids(FairnessAgent().rerank(queue)) == ["a", "b", "c"]  # today: the best-scored fit
+    assert _ids(FairnessAgent().rerank(queue, gentle_forced=True)) == ["a", "c", "b"]
+    assert _ids(FairnessAgent().rerank(queue, arc=True)) == ["a", "c", "b"]  # the arc keeps using it
+
+
+def test_the_gentler_forced_step_never_pushes_the_next_turn_into_the_genre_fallback():
+    # c is the gentler step after a, but after a and c (pop, rock) b (jazz, rock) would not fit: b goes.
+    queue = [_item("a", 1.0, 0.1, ["pop"]), _item("b", 0.9, 0.9, ["jazz", "rock"]), _item("c", 0.8, 0.5, ["rock"])]
+    assert _ids(FairnessAgent().rerank(queue, gentle_forced=True)) == ["a", "b", "c"]
+
+
+def test_across_the_benchmark_parties_the_gentler_forced_step_shrinks_the_biggest_steps():
+    def biggest(queue):
+        return max(abs(a.track.energy - b.track.energy) for a, b in zip(queue, queue[1:], strict=False))
+    off, on, off_clash, on_clash = [], [], 0, 0
+    for chosen in _benchmark_playlists():
+        a, b = FairnessAgent().rerank(chosen), FairnessAgent().rerank(chosen, gentle_forced=True)
+        assert sorted(_ids(b)) == sorted(_ids(chosen))
+        off.append(biggest(a))
+        on.append(biggest(b))
+        off_clash += _genre_clashes(a)
+        on_clash += _genre_clashes(b)
+    assert statistics.mean(on) < statistics.mean(off)
+    assert on_clash <= off_clash
+
+
+def _voted(item: QueueItem, votes: int) -> QueueItem:
+    return item.model_copy(update={"votes": votes})
+
+
+def test_votes_beat_the_arc():
+    # t00 is best-scored and lively (0.9); without votes the arc holds it for the peak (slot 7).
+    assert _ids(FairnessAgent().rerank(FIXED, arc=True)).index("t00") == 7
+    # Upvoted, it keeps its score slot: first.
+    queue = [_voted(q, 1) if q.track.id == "t00" else q for q in FIXED]
+    assert _ids(FairnessAgent().rerank(queue, arc=True))[0] == "t00"
+
+
+def test_an_upvoted_track_is_never_placed_after_a_lower_scored_track():
+    upvoted = {"t04", "t08"}  # lively (0.95, 0.85), scored 0.96 and 0.92
+    queue = [_voted(q, 2) if q.track.id in upvoted else q for q in FIXED]
+    order = FairnessAgent().rerank(queue, arc=True)
+    for i, q in enumerate(order):
+        if q.track.id in upvoted:
+            assert all(p.score > q.score for p in order[:i])
+    # a downvoted or unvoted track is still placed by the arc
+    downvoted = [_voted(q, -1) if q.track.id == "t00" else q for q in FIXED]
+    assert _ids(FairnessAgent().rerank(downvoted, arc=True)).index("t00") > 0
+
+
+def test_generate_and_votes_use_the_gentler_forced_step_setting(client: TestClient, monkeypatch):
+    monkeypatch.setattr(main.settings, "gentle_forced_step", True)
+    # A hip hop and jazz party: here the setting changes the order (on the seven-genre party it does not).
+    code = client.post("/party/create", json={}).json()["code"]
+    for i, genre in enumerate(["hip hop", "jazz"]):
+        assert client.post(f"/party/{code}/join", json={"display_name": f"G{i}", "genre": genre}).status_code == 200
+    assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
+    queue = PARTIES[code].queue
+    by_score = sorted(queue, key=lambda q: q.score, reverse=True)
+    assert _ids(queue) == _ids(FairnessAgent().rerank(by_score, gentle_forced=True))
+    assert _ids(queue) != _ids(FairnessAgent().rerank(by_score))  # the setting is used
+    voted = queue[-1].track.id
+    assert client.post(f"/party/{code}/vote", json={"track_id": voted, "value": 1},
+                       headers=host_headers(code)).status_code == 200
+    queue = PARTIES[code].queue
+    assert _ids(queue) == _ids(reorder_after_vote(queue, gentle_forced=True))
