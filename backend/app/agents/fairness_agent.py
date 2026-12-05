@@ -24,10 +24,12 @@ class FairnessAgent:
     # Card: docs/cards/rerank.md
     def rerank(self, queue: list[QueueItem], max_same_genre_window: int = 2,
                max_energy_jump: float | None = MAX_ENERGY_JUMP, arc: bool = False,
-               played: int = 0) -> list[QueueItem]:
-        """`arc` turns on the energy arc (see _arc_pick); `played` is how many tracks of the night were
-        already played before this queue, so a queue built mid-party continues the arc instead of restarting it."""
-        final: list[QueueItem] = []
+               played: int = 0, before: list[QueueItem] | None = None) -> list[QueueItem]:
+        """`arc` turns on the energy arc (see _arc_pick and arc_order); `played` is how many slots of the night
+        are already behind this queue, so a queue built mid-party continues the arc instead of restarting it;
+        `before` are tracks already placed ahead of it (the playing track), for the genre rule and the first step."""
+        final: list[QueueItem] = list(before or [])
+        start = len(final)
         remaining = queue[:]
         passed: set[str] = set()  # tracks already passed over once for energy
         targets = arc_targets([q.track.energy for q in queue], played) if arc else []
@@ -56,7 +58,7 @@ class FairnessAgent:
             # fit the genre rule is broken this turn anyway, so the arc chooses among the best few tracks left
             if arc:
                 selected = _arc_pick(fits or remaining[:ENERGY_LOOKAHEAD + 1], final, remaining,
-                                     max_same_genre_window, targets[len(final)], max_energy_jump)
+                                     max_same_genre_window, targets[len(final) - start], max_energy_jump)
                 final.append(selected)
                 remaining.remove(selected)
                 continue
@@ -77,7 +79,7 @@ class FairnessAgent:
             remaining.remove(selected)
 
         # RETURN: same tracks, genre-spread order with gentler energy steps
-        return final
+        return final[start:]
 
 
 def _next_turn_fits(final: list[QueueItem], remaining: list[QueueItem], taken: QueueItem, window: int) -> bool:
@@ -135,10 +137,28 @@ def _arc_pick(options: list[QueueItem], final: list[QueueItem], remaining: list[
     return min(allowed, key=step)
 
 
-def reorder_after_vote(queue: list[QueueItem], arc: bool = False, played: int = 0) -> list[QueueItem]:
-    """After a vote: sort by the new scores, then apply the same genre rerank as Generate Queue.
+def arc_order(queue: list[QueueItem], playing: str = "", history: list[str] | None = None) -> list[QueueItem]:
+    """ENERGY_ARC: a score-sorted queue in play order for the rest of the night.
+
+    The playing track goes first, then the tracks not played yet in arc order, continuing from the slots of the
+    night already behind them (each played track and the playing one) and stepping from the playing track, then
+    the tracks already played, which Next skips. So Next walks the arc from where the night is.
+    """
+    played = set(history or []) - {playing}
+    head = [q for q in queue if playing and q.track.id == playing][:1]
+    done = [q for q in queue if q.track.id in played]
+    rest = [q for q in queue if q not in head and q not in done]
+    arc = FairnessAgent().rerank(rest, arc=True, played=len(played) + len(head), before=head)
+    return head + arc + done
+
+
+def reorder_after_vote(queue: list[QueueItem], arc: bool = False, playing: str = "",
+                       history: list[str] | None = None) -> list[QueueItem]:
+    """After a vote: sort by the new scores, then apply the same genre rerank as Generate Queue
+    (with the energy arc on, the same arc_order).
 
     Sorting alone (the old vote path) threw away the rerank, so one vote brought back
     long same-genre runs; see benchmarks/results/fairness.md, row after_vote_sort_only.
     """
-    return FairnessAgent().rerank(sorted(queue, key=lambda x: x.score, reverse=True), arc=arc, played=played)
+    by_score = sorted(queue, key=lambda x: x.score, reverse=True)
+    return arc_order(by_score, playing, history) if arc else FairnessAgent().rerank(by_score)

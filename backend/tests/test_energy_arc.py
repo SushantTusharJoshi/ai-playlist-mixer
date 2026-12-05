@@ -11,9 +11,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import main
-from app.agents.fairness_agent import FairnessAgent, arc_level, arc_targets, reorder_after_vote
+from app.agents.fairness_agent import FairnessAgent, arc_level, arc_order, arc_targets, reorder_after_vote
 from app.data import PARTIES
 from app.models.schemas import QueueItem, Track
+from app.playback import next_candidates
+from benchmarks.fairness import longest_shared_genre_run
 from tests.conftest import host_headers
 from tests.test_energy_transitions import _big_jumps, _genre_clashes, _item
 
@@ -108,13 +110,15 @@ def test_the_gentler_pick_never_pushes_the_next_turn_into_the_genre_fallback():
 
 
 def test_a_crowded_genre_is_not_piled_up_at_the_end():
-    # Six pop tracks and three others: pop needs every third slot. The arc must not save the lively pop tracks
-    # for the peak and leave a run of pop at the end.
-    pop = [_item(f"p{i}", 0.9 - i * 0.01, 0.9, ["pop"]) for i in range(6)]
-    other = [_item("j", 0.5, 0.3, ["jazz"]), _item("i", 0.49, 0.35, ["indie"]), _item("r", 0.48, 0.4, ["r&b"])]
-    on = FairnessAgent().rerank(pop + other, arc=True)
-    off = FairnessAgent().rerank(pop + other)
-    assert _genre_clashes(on) <= _genre_clashes(off)
+    # Four pop tracks out of seven: pop needs every third slot. Without the crowded rule the arc saves pop for
+    # later and ends on t1, t2, t3, t6 (four pop in a row); with it pop is spread out.
+    queue = [_item("t0", 1.0, 0.3, ["edm"]), _item("t1", 0.95, 0.8, ["pop"]), _item("t2", 0.9, 0.6, ["pop"]),
+             _item("t3", 0.85, 0.8, ["pop"]), _item("t4", 0.8, 0.3, ["latin"]), _item("t5", 0.75, 0.4, ["rock"]),
+             _item("t6", 0.7, 0.3, ["pop"])]
+    on = FairnessAgent().rerank(queue, arc=True)
+    assert _ids(on) == ["t2", "t0", "t5", "t6", "t4", "t1", "t3"]
+    assert longest_shared_genre_run([q.track for q in on]) == 2
+    assert _genre_clashes(on) == 2
 
 
 def test_a_track_with_no_genre_is_not_held_back_by_the_crowded_rule():
@@ -133,8 +137,20 @@ def test_a_queue_built_mid_party_continues_the_arc():
     assert arc_targets(ENERGIES, len(ENERGIES))[0] > arc_targets(ENERGIES)[0]
 
 
+def test_play_order_starts_at_the_playing_track_and_steps_gently_from_it():
+    by_score = list(FIXED)
+    history = ["gone1", "t00", "t01"]  # two played tracks are still in the queue
+    order = arc_order(by_score, playing="t04", history=history)  # t04 (0.95) is playing
+    assert sorted(_ids(order)) == sorted(_ids(FIXED))
+    assert order[0].track.id == "t04"
+    assert set(_ids(order[-2:])) == {"t00", "t01"}  # played tracks last: Next skips them
+    assert abs(order[1].track.energy - 0.95) <= 0.3  # the first step is from the playing track
+    rest = [q for q in by_score if q.track.id not in {"t04", "t00", "t01"}]
+    # three played tracks and the playing one are behind the rest of the night
+    assert order[1:-2] == FairnessAgent().rerank(rest, arc=True, played=4, before=[order[0]])
+
+
 def test_across_the_benchmark_parties_the_arc_shows_without_costing_genre_spread():
-    from benchmarks.fairness import longest_shared_genre_run
     totals = {False: [0, 0, 0, 0, []], True: [0, 0, 0, 0, []]}
     for chosen in _benchmark_playlists():
         for arc, t in totals.items():
@@ -174,18 +190,28 @@ def test_generate_and_votes_follow_the_arc_when_the_setting_is_on(client: TestCl
     assert _ids(queue) == _ids(FairnessAgent().rerank(by_score, arc=True))
     assert _ids(queue) != _ids(FairnessAgent().rerank(by_score))  # the setting changes the order
 
-    # Mid-party: four tracks were played that are not in the queue (one played track is), so the arc continues.
-    PARTIES[code].history = ["gone1", "gone2", "gone3", "gone4", queue[0].track.id]
+    # Mid-party: queue[5] is playing, four queue tracks and two others were played before it.
+    p = PARTIES[code]
+    playing = queue[5].track.id
+    p.now_playing.track_id = playing
+    p.history = ["gone1", "gone2"] + _ids(queue[:4])
     assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
-    queue = PARTIES[code].queue
-    by_score = sorted(queue, key=lambda q: q.score, reverse=True)
-    assert _ids(queue) == _ids(FairnessAgent().rerank(by_score, arc=True, played=4))
+    queue = p.queue
+    ids = _ids(queue)
+    played_here = [i for i in ids if i in set(p.history)]  # played tracks Generate picked again
+    assert ids[0] == playing
+    assert set(ids[len(ids) - len(played_here):]) == set(played_here)  # played tracks go last
+    middle = queue[1:len(queue) - len(played_here)]
+    rest = sorted(middle, key=lambda q: q.score, reverse=True)
+    assert _ids(middle) == _ids(FairnessAgent().rerank(rest, arc=True, played=6 + 1, before=queue[:1]))
+    assert _ids(next_candidates(p)) == _ids(middle)  # Next walks the arc from where the night is
 
     voted = queue[-1].track.id
     reply = client.post(f"/party/{code}/vote", json={"track_id": voted, "value": 1}, headers=host_headers(code))
     assert reply.status_code == 200
-    queue = PARTIES[code].queue
-    assert _ids(queue) == _ids(reorder_after_vote(queue, arc=True, played=4))
+    queue = p.queue
+    assert queue[0].track.id == playing
+    assert _ids(queue) == _ids(reorder_after_vote(queue, arc=True, playing=playing, history=p.history))
 
 
 def test_generate_keeps_todays_order_when_the_setting_is_off(client: TestClient):

@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app import playback
-from app.agents.fairness_agent import FairnessAgent, reorder_after_vote
+from app.agents.fairness_agent import FairnessAgent, arc_order, reorder_after_vote
 from app.agents.llm_agent import LLMAgent, build_summary_prompt, summary_key, template_summary
 from app.agents.profile_agent import ProfileAgent
 from app.agents.ranking_agent import RankingAgent, best_replacement, playlist_target, select_playlist
@@ -392,7 +392,10 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
         # turns; pad or trim fairly
         keep = {p.now_playing.track_id} if p.now_playing.track_id else set()
         p.queue = select_playlist(ranked, p.members, keep, playlist_target(settings.playlist_size), owners)
-        p.queue = fairness_agent.rerank(p.queue, arc=settings.energy_arc, played=_played_before(p))
+        if settings.energy_arc:  # play order from where the night is: playing track, arc, played tracks
+            p.queue = arc_order(p.queue, p.now_playing.track_id or "", p.history)
+        else:
+            p.queue = fairness_agent.rerank(p.queue)
 
         cr = cluster_guests(p.members)
         p.cluster_info = ClusterInfo(clusters={str(k):v for k,v in cr["clusters"].items()},
@@ -413,14 +416,6 @@ async def generate_queue(code: str, x_host_key: str | None = Header(None)):
                 "similarity":user_similarity_matrix(p.members)}
     await run_in_threadpool(room_store.save, PARTIES, code)
     return body
-
-
-def _played_before(p: PartySession) -> int:
-    """Tracks of the night already played that are not in the queue, so the energy arc of a queue built
-    mid-party continues where the night is instead of starting over."""
-    queued = {q.track.id for q in p.queue}
-    return len(set(p.history) - queued)
-
 
 SUMMARY_COOLDOWN = 30  # seconds between LLM calls for one party
 OLD_TEMPLATE = re.compile(r"Party of \d+ guests(?: across [^.]*)?\. Queue balanced with ML fairness ranking\.")
@@ -475,7 +470,8 @@ def vote(code: str, req: VoteRequest, x_host_key: str | None = Header(None), x_u
     # Only the voted track moves: swap its old clamped boost for the new one.
     old_votes, item.votes = item.votes, p.votes.get(req.track_id, 0)
     item.score = round(item.score - vote_boost(old_votes) + vote_boost(item.votes), 4)
-    p.queue = reorder_after_vote(p.queue, arc=settings.energy_arc, played=_played_before(p))
+    p.queue = reorder_after_vote(p.queue, arc=settings.energy_arc, playing=p.now_playing.track_id or "",
+                                 history=p.history)
     return {"queue":[_qi(q) for q in p.queue]}
 
 # ── Add Track ─────────────────────────────────────
