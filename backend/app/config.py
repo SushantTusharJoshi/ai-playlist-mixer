@@ -39,5 +39,9 @@ class Settings(BaseSettings):
     # Joins a party accepts over its whole life (3 x MAX_GUESTS in main.py). Leaving frees a seat, so without
     # a lifetime cap one device could join and leave without limit and grow the party file and its votes.
     max_joins_per_party: int = 27
+    # Energy arc over the night (FairnessAgent.rerank, arc=True): Generate Queue and votes order the queue to
+    # rise gently to a peak and wind down at the end, and when the genre rule leaves only big energy steps they
+    # take the gentlest. Off by default because it changes today's order; see README, "Energy arc".
+    energy_arc: bool = False
 
 settings = Settings()
