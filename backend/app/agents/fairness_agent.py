@@ -121,6 +121,8 @@ def _arc_pick(options: list[QueueItem], final: list[QueueItem], remaining: list[
               target: float, max_jump: float | None) -> QueueItem:
     """Energy arc: pick one of the options (the best few genre fits, or the best few tracks left when none fits).
 
+    - Votes beat the arc: options scored below the best-scored option with net positive votes drop out, so an
+      upvoted track is never placed after a lower-scored track (it can still follow better-scored ones).
     - Crowded genre: when the tracks left of one genre need every third slot that is left (the genre rule's
       spacing), only options of a crowded genre (or with no genre) stay, so the arc never piles them into a
       run at the end.
@@ -128,6 +130,10 @@ def _arc_pick(options: list[QueueItem], final: list[QueueItem], remaining: list[
     - Of those, the closest to the arc's target among gentle steps (0.3 or less from the last pick), or, when
       the genre rule leaves only big steps, the gentlest step. Ties keep score order.
     """
+    # STEP: votes beat the arc: nothing scored below an upvoted option can go ahead of it (options are in score order)
+    voted = next((i for i, o in enumerate(options) if o.votes > 0), None)
+    if voted is not None:
+        options = options[:voted + 1]
     # STEP: a crowded genre goes first, so the arc does not push its tracks to the end of the night
     count = Counter(g.lower() for q in remaining for g in {x.lower() for x in q.track.genres})
     crowded = {g for g, c in count.items() if c * (window + 1) >= len(remaining)}

@@ -254,6 +254,30 @@ def test_across_the_benchmark_parties_the_gentler_forced_step_shrinks_the_bigges
     assert on_clash <= off_clash
 
 
+def _voted(item: QueueItem, votes: int) -> QueueItem:
+    return item.model_copy(update={"votes": votes})
+
+
+def test_votes_beat_the_arc():
+    # t00 is best-scored and lively (0.9); without votes the arc holds it for the peak (slot 7).
+    assert _ids(FairnessAgent().rerank(FIXED, arc=True)).index("t00") == 7
+    # Upvoted, it keeps its score slot: first.
+    queue = [_voted(q, 1) if q.track.id == "t00" else q for q in FIXED]
+    assert _ids(FairnessAgent().rerank(queue, arc=True))[0] == "t00"
+
+
+def test_an_upvoted_track_is_never_placed_after_a_lower_scored_track():
+    upvoted = {"t04", "t08"}  # lively (0.95, 0.85), scored 0.96 and 0.92
+    queue = [_voted(q, 2) if q.track.id in upvoted else q for q in FIXED]
+    order = FairnessAgent().rerank(queue, arc=True)
+    for i, q in enumerate(order):
+        if q.track.id in upvoted:
+            assert all(p.score > q.score for p in order[:i])
+    # a downvoted or unvoted track is still placed by the arc
+    downvoted = [_voted(q, -1) if q.track.id == "t00" else q for q in FIXED]
+    assert _ids(FairnessAgent().rerank(downvoted, arc=True)).index("t00") > 0
+
+
 def test_generate_and_votes_use_the_gentler_forced_step_setting(client: TestClient, monkeypatch):
     monkeypatch.setattr(main.settings, "gentle_forced_step", True)
     code = _seven_genre_party(client)
