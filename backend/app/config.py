@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     # take the gentlest. Off by default because it changes today's order; see README, "Energy arc".
     energy_arc: bool = False
     # Gentler forced step without the arc (FairnessAgent.rerank, gentle_forced=True): when every track that fits
-    # the genre rule is a big energy step, the gentlest of them goes first. The arc always does this. Off by
+    # the genre rule is a big energy step, the gentlest of them goes first. The arc has its own version. Off by
     # default because it changes today's order; see README, "Energy arc".
     gentle_forced_step: bool = False
 

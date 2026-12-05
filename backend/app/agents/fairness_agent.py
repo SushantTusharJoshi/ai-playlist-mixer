@@ -30,7 +30,7 @@ class FairnessAgent:
         are already behind this queue, so a queue built mid-party continues the arc instead of restarting it;
         `before` are tracks already placed ahead of it (the playing track), for the genre rule and the first step;
         `gentle_forced` (GENTLE_FORCED_STEP) takes the gentlest genre fit when every fit is a big step (the arc
-        always does)."""
+        has its own version of this in _arc_pick)."""
         final: list[QueueItem] = list(before or [])
         start = len(final)
         remaining = queue[:]

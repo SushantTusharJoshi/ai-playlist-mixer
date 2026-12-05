@@ -1,6 +1,7 @@
 """Energy arc over the night (ENERGY_ARC, off by default): the rerank prefers a gentle rise to a peak and a
-wind-down at the end, and when the genre rule leaves only big energy steps it takes the gentlest one. The chosen
-tracks (the fair turns) never change; only their order does. With the setting off, today's order is unchanged."""
+wind-down at the end, and when the genre rule leaves only big energy steps it takes the gentlest one; votes beat
+the arc. GENTLE_FORCED_STEP (off by default) adds only the gentlest-step rule, without the arc. The chosen tracks
+(the fair turns) never change; only their order does. With both settings off, today's order is unchanged."""
 from __future__ import annotations
 
 import hashlib
@@ -280,11 +281,15 @@ def test_an_upvoted_track_is_never_placed_after_a_lower_scored_track():
 
 def test_generate_and_votes_use_the_gentler_forced_step_setting(client: TestClient, monkeypatch):
     monkeypatch.setattr(main.settings, "gentle_forced_step", True)
-    code = _seven_genre_party(client)
+    # A hip hop and jazz party: here the setting changes the order (on the seven-genre party it does not).
+    code = client.post("/party/create", json={}).json()["code"]
+    for i, genre in enumerate(["hip hop", "jazz"]):
+        assert client.post(f"/party/{code}/join", json={"display_name": f"G{i}", "genre": genre}).status_code == 200
     assert client.post(f"/party/{code}/generate-queue", headers=host_headers(code)).status_code == 200
     queue = PARTIES[code].queue
     by_score = sorted(queue, key=lambda q: q.score, reverse=True)
     assert _ids(queue) == _ids(FairnessAgent().rerank(by_score, gentle_forced=True))
+    assert _ids(queue) != _ids(FairnessAgent().rerank(by_score))  # the setting is used
     voted = queue[-1].track.id
     assert client.post(f"/party/{code}/vote", json={"track_id": voted, "value": 1},
                        headers=host_headers(code)).status_code == 200
